@@ -1434,7 +1434,8 @@ function renderShop(){
   $('#tab-shop').innerHTML=shopHead()+budgetCard()+`<div class="card"><h2>🛒 Ma liste de courses${S.shop.store?` <span class="chip">🏪 ${esc(S.shop.store)}</span>`:''}</h2>
     ${storeBar(all)}
     ${shopNote?`<p class="msg" style="margin:10px 0">${shopNote}</p>`:''}
-    ${!all.length&&prevM?`<div class="row" style="justify-content:flex-start;margin:8px 0"><button class="primary" data-shcopy="${prevM}">📋 Reprendre la liste de ${esc(monthLabel(prevM).toLowerCase())}</button></div>`:''}
+    ${!all.length&&prevM&&!shopPickM?`<div class="row" style="justify-content:flex-start;margin:8px 0"><button class="primary" data-shcopy="${prevM}">📋 Reprendre toute la liste de ${esc(monthLabel(prevM).toLowerCase())}</button></div>`:''}
+    ${shopPickM?shopPickHtml():`<div class="row" style="justify-content:flex-start;margin:8px 0"><button class="ghost" data-shpopen="1">📋 Reprendre des articles du mois d’avant</button></div>`}
     <p class="sub">${it.length?(left.length?`<b>${nLeft}</b> article${nLeft>1?'s':''} à prendre · reste ~<b>${euro(sumOf(left))}</b> · total liste ~${euro(sumOf(it))}${saved>0.004?` · 🏷️ ${euro(saved)} économisés`:''}`:'🎉 Tout est dans le panier, bravo !'):'Ta liste est vide.'}</p>
     ${it.length?`<div class="bar"><i style="width:${Math.round(got.length/it.length*100)}%"></i></div>`:''}
     <form id="shopForm" class="row" style="margin-top:14px">
@@ -1449,6 +1450,7 @@ function renderShop(){
       <button class="ghost" data-shact="empty">Vider la liste</button></div>`:''}</div>${groups}`;
 }
 $('#tab-shop').addEventListener('change',e=>{
+  if(e.target.dataset.shpick!==undefined){ if(e.target.checked) shopPickSel[e.target.dataset.shpick]=true; else delete shopPickSel[e.target.dataset.shpick]; renderShop(); return; }
   if(e.target.dataset.k==='t'){ const f=e.target.form; f.querySelectorAll('[data-for]').forEach(s=>s.hidden=s.dataset.for!==e.target.value); return; }
   const id=e.target.dataset.sh; if(!id) return;
   const x=S.shop.items.find(i=>i.id===id); if(!x) return;
@@ -1467,7 +1469,7 @@ $('#tab-shop').addEventListener('click',e=>{
   if(b.dataset.shq){ const x=S.shop.items.find(i=>i.id===b.dataset.id); if(x){ x.qty=Math.max(1,(x.qty||1)+(+b.dataset.shq)); save(); renderShop(); } return; }
   const a=b.dataset.shact;
   const mine=i=>i.m===S.shop.cur&&(!S.shop.store||i.store===S.shop.store);
-  if(a==='clear'){ const gone=S.shop.items.filter(i=>mine(i)&&i.done), n=toStock(gone); S.shop.items=S.shop.items.filter(i=>!gone.includes(i));
+  if(a==='clear'){ const gone=S.shop.items.filter(i=>mine(i)&&i.done), n=toStock(gone); shopRemember(gone); S.shop.items=S.shop.items.filter(i=>!gone.includes(i));
     shopNote=n?`🥫 ${n} article${n>1?'s':''} rangé${n>1?'s':''} dans ton stock. Va dans « 🍽️ Repas & stock » pour prévoir tes repas.`:''; save(); renderShop(); }
   if(a==='uncheck'){ S.shop.items.filter(mine).forEach(i=>i.done=false); save(); renderShop(); }
   if(a==='empty'&&confirm(`Vider la liste de ${monthLabel(S.shop.cur).toLowerCase()}${S.shop.store?' pour '+S.shop.store:''} ?`)){ S.shop.items=S.shop.items.filter(i=>!mine(i)); save(); renderShop(); }
@@ -1636,7 +1638,25 @@ if(!S.shop.stores) S.shop.stores=[SHOP_DEF_STORE,'Action'];
 if(!S.shop.cur) S.shop.cur=S.acc.cur; // la liste existante va avec le mois des comptes (pour garder le lien avec le budget)
 S.shop.items.forEach(x=>{ if(!x.m) x.m=S.shop.cur; if(!x.store) x.store=SHOP_DEF_STORE; });
 if(!S.stock) S.stock=[]; S.stock.forEach(x=>{ if(!x.u) x.u='portion'; }); if(!S.meals) S.meals={}; if(!S.events) S.events=[];
-let shopNote='', mealOpen=null;
+let shopNote='', mealOpen=null, shopPickM=null, shopPickSel={};
+// mémoire des articles achetés (retirés de la liste), pour pouvoir les reprendre un autre mois
+function shopRemember(items){ const H=S.shop.hist=S.shop.hist||[];
+  items.filter(i=>!(i.price<0)).forEach(i=>{ const k=noAcc(i.text).toLowerCase(), j=H.findIndex(h=>h.m===i.m&&noAcc(h.text).toLowerCase()===k);
+    const h={text:i.text,cat:i.cat,qty:i.qty||1,price:+i.price||0,store:i.store,m:i.m}; if(j>=0) H[j]=h; else H.push(h); });
+  const lim=shiftMonth(S.shop.cur,-12); S.shop.hist=H.filter(h=>h.m>=lim); }
+// articles d'un mois passé : ceux encore dans la liste + ceux déjà achetés
+function shopMonthArticles(m){ const seen={}, out=[];
+  [...shopItems(m).filter(i=>!(i.price<0)),...(S.shop.hist||[]).filter(h=>h.m===m)].forEach(i=>{ const k=noAcc(i.text).toLowerCase(); if(seen[k]) return; seen[k]=1; out.push(i); });
+  return out.sort((a,b)=>SHOP_CATS.findIndex(c=>c[0]===a.cat)-SHOP_CATS.findIndex(c=>c[0]===b.cat)||a.text.localeCompare(b.text)); }
+function shopPickHtml(){ const m=shopPickM, L=shopMonthArticles(m), cur=shopItems(), inCur=t=>cur.some(i=>noAcc(i.text).toLowerCase()===noAcc(t).toLowerCase());
+  const n=L.filter(i=>shopPickSel[i.text]&&!inCur(i.text)).length, older=shiftMonth(S.shop.cur,-12)<m;
+  return `<div class="card" style="margin:10px 0"><div class="row monthnav" style="margin:0">${older?'<button class="ghost" data-shpm="-1" aria-label="Mois d’avant">◀</button>':''}<b>📋 Articles de ${esc(monthLabel(m).toLowerCase())}</b>${shiftMonth(m,1)<S.shop.cur?'<button class="ghost" data-shpm="1" aria-label="Mois d’après">▶</button>':''}</div>
+    ${L.length?`<p class="sub">Coche ce que tu veux racheter : je l'ajoute à ta liste de ${esc(monthLabel(S.shop.cur).toLowerCase())}, avec le même prix et le même magasin.</p>
+      <div class="row" style="justify-content:flex-start;margin:6px 0"><button class="ghost" data-shpall="1">☑️ Tout cocher</button><button class="ghost" data-shpall="0">Tout décocher</button></div>
+      ${L.map(i=>{ const there=inCur(i.text), c=SHOP_CATS.find(x=>x[0]===i.cat);
+        return `<div class="step shoprow ${there?'done':''}"><label><input type="checkbox" data-shpick="${esc(i.text)}" ${there?'disabled':''} ${shopPickSel[i.text]&&!there?'checked':''}><span class="t">${c?c[1]+' ':''}${esc(i.text)}${there?' <span class="sub">· déjà dans ta liste</span>':''}</span></label>${i.price?`<span class="chip">${euro(+i.price)}</span>`:''}</div>`; }).join('')}`
+      :`<p class="sub">Je n'ai rien gardé pour ${esc(monthLabel(m).toLowerCase())}. À partir de maintenant, je me souviens de ce que tu « retires » de ta liste.</p>`}
+    <div class="row" style="justify-content:flex-start;margin-top:10px">${L.length?`<button class="primary" data-shpadd="1" ${n?'':'disabled'}>➕ Ajouter ${n?n+' article'+(n>1?'s':''):'les articles cochés'}</button>`:''}<button class="ghost" data-shpclose="1">Fermer</button></div></div>`; }
 function shopItems(k){ k=k||S.shop.cur; return S.shop.items.filter(x=>x.m===k); }
 const storeOpts=sel=>(sel&&!S.shop.stores.includes(sel)?[...S.shop.stores,sel]:S.shop.stores).map(s=>`<option value="${esc(s)}" ${s===sel?'selected':''}>🏪 ${esc(s)}</option>`).join('')+'<option value="__new">✏️ Autre magasin…</option>';
 const askStore=cur=>{ const n=(prompt('Quel magasin ? (ex : Amazon, Lidl, Cultura, marché de Noël…)',cur||'')||'').trim(); if(n&&!S.shop.stores.includes(n)){ S.shop.stores.push(n); save(); } return n; };
@@ -2274,7 +2294,15 @@ const splitRef=v=>{ const [eid,id]=String(v).split('|'); const e=findEv(eid); re
 $('#tab-shop').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return; const d=b.dataset;
   if(d.sv){ S.shop.view=d.sv; mealOpen=null; save(); renderShop(); return; }
-  if(d.shm){ S.shop.cur=shiftMonth(S.shop.cur,+d.shm); shopNote=''; shopEditOpen=shopPromoOpen=null; save(); renderShop(); return; }
+  if(d.shm){ S.shop.cur=shiftMonth(S.shop.cur,+d.shm); shopNote=''; shopEditOpen=shopPromoOpen=null; shopPickM=null; save(); renderShop(); return; }
+  if(d.shpopen){ shopPickM=shiftMonth(S.shop.cur,-1); shopPickSel={}; renderShop(); return; }
+  if(d.shpclose){ shopPickM=null; shopPickSel={}; renderShop(); return; }
+  if(d.shpm){ shopPickM=shiftMonth(shopPickM,+d.shpm); shopPickSel={}; renderShop(); return; }
+  if(d.shpall){ shopMonthArticles(shopPickM).forEach(i=>{ if(d.shpall==='1') shopPickSel[i.text]=true; else delete shopPickSel[i.text]; }); renderShop(); return; }
+  if(d.shpadd){ const cur=shopItems(), inCur=t=>cur.some(i=>noAcc(i.text).toLowerCase()===noAcc(t).toLowerCase());
+    const pick=shopMonthArticles(shopPickM).filter(i=>shopPickSel[i.text]&&!inCur(i.text));
+    pick.forEach(i=>S.shop.items.push({id:uid(),cat:i.cat||'autre',text:i.text,qty:i.qty||1,price:+i.price||0,done:false,m:S.shop.cur,store:i.store||SHOP_DEF_STORE}));
+    shopNote=pick.length?`📋 ${pick.length} article${pick.length>1?'s':''} repris de ${monthLabel(shopPickM).toLowerCase()}.`:''; shopPickM=null; shopPickSel={}; save(); pop('🛒'); renderShop(); return; }
   if(d.sst!==undefined){ S.shop.store=d.sst||null; save(); renderShop(); return; }
   if(d.sstadd){ const n=(prompt('Nom du magasin ? (ex : Lidl, Carrefour, Action…)')||'').trim(); if(n&&!S.shop.stores.includes(n)){ S.shop.stores.push(n); S.shop.store=n; save(); renderShop(); } return; }
   if(d.sstdel){ const n=d.sstdel; if(!confirm(`Retirer le magasin « ${n} » ? Ses articles passent chez ${SHOP_DEF_STORE}.`)) return;
