@@ -2273,6 +2273,14 @@ function partyHtml(){
     <div class="row" style="justify-content:flex-start"><button class="primary" data-evnew="noel">🎄 Préparer Noël</button><button data-evnew="anniv">🎂 Un anniversaire</button><button data-evnew="autre">🎉 Autre fête</button></div></div>
     ${ev.map(eventHtml).join('')||''}`;
 }
+let giftEdit=null; // « idEvenement|idCadeau » en cours de modification
+function giftEditHtml(e,g){
+  return `<form data-giftedit="${e.id}|${g.id}" class="row editgift" style="margin:8px 0;padding:10px;border-radius:16px;background:var(--soft);align-items:center"><input data-k="who" value="${esc(g.who||'')}" placeholder="Pour qui ?" autocomplete="off" style="width:110px;flex:none">
+    <input data-k="idea" value="${esc(g.idea)}" placeholder="Cadeau" autocomplete="off" style="flex:1;min-width:130px">
+    <input data-k="price" type="text" inputmode="decimal" autocomplete="off" value="${+g.price?amtVal(+g.price):''}" placeholder="Prix €" style="width:80px;flex:none">
+    <select data-k="store" aria-label="Magasin" style="width:auto;flex:none">${storeOpts(g.store||'Action')}</select>
+    <button class="primary">Enregistrer</button><button type="button" class="ghost" data-gcancel="1">Annuler</button></form>`;
+}
 function eventHtml(e){
   const t=PARTY_TPL[e.type]||PARTY_TPL.autre, d=daysTo(e.date), gt=e.gifts.reduce((a,g)=>a+(+g.price||0),0), td=e.todo.filter(x=>x.done).length;
   const when=d==null?'<span class="chip">date à choisir</span>':d>1?`<span class="chip">dans ${d} jours</span>`:d===1?'<span class="chip duechip">demain !</span>':d===0?'<span class="chip nowchip">aujourd\'hui 🎉</span>':'<span class="chip">passé</span>';
@@ -2282,11 +2290,12 @@ function eventHtml(e){
       <label class="sub" style="display:flex;gap:6px;align-items:center">💶 Budget <input data-evbudget="${e.id}" type="text" inputmode="decimal" autocomplete="off" value="${e.budget>0?amtVal(e.budget):''}" placeholder="—" style="width:90px"> €</label></div>
     ${e.budget>0?`<div class="bar"><i style="width:${Math.min(100,Math.round(gt/e.budget*100))}%;${gt>e.budget?'background:var(--pink-ink)':''}"></i></div><p class="sub">${euro(gt)} prévus sur ${euro(e.budget)}${gt>e.budget?` · ⚠️ ${euro(gt-e.budget)} de trop`:` · reste ${euro(e.budget-gt)}`}</p>`:''}
     <h3 class="evh">🎁 Cadeaux</h3>
-    ${e.gifts.map(g=>`<div class="step shoprow ${g.done?'done':''}"><label><input type="checkbox" data-gdone="${e.id}|${g.id}" ${g.done?'checked':''}>
+    ${e.gifts.map(g=>giftEdit===e.id+'|'+g.id?giftEditHtml(e,g):`<div class="step shoprow ${g.done?'done':''}"><label><input type="checkbox" data-gdone="${e.id}|${g.id}" ${g.done?'checked':''}>
       <span class="t">${g.who?`<b>${esc(g.who)}</b> : `:''}${esc(g.idea)}</span></label>
       <button class="chip storechip" data-gstore="${e.id}|${g.id}" title="Changer le magasin">🏪 ${esc(g.store||'magasin ?')} ✎</button>
-      <span class="ctl">${+g.price?`<span class="chip">${euro(+g.price)}</span>`:''}
+      <span class="ctl">${+g.price?`<span class="chip">${euro(+g.price)}</span>`:`<button class="chip" data-gedit="${e.id}|${g.id}" title="Ajouter le prix">prix ? ✎</button>`}
       ${g.shopId&&S.shop.items.some(i=>i.id===g.shopId)?'<span class="chip atchip">🛒 dans la liste</span>':`<button class="ghost" data-gshop="${e.id}|${g.id}" title="Ajouter à ma liste de courses">🛒</button>`}
+      <button class="ghost" data-gedit="${e.id}|${g.id}" aria-label="Modifier le cadeau ou le prix" title="Modifier le cadeau ou le prix">✏️</button>
       <button class="ghost" data-gdel="${e.id}|${g.id}" aria-label="Supprimer">✕</button></span></div>`).join('')||'<p class="sub">Aucun cadeau pour l\'instant.</p>'}
     <form data-giftadd="${e.id}" class="row" style="margin-top:8px"><input data-k="who" placeholder="Pour qui ?" autocomplete="off" style="width:110px;flex:none">
       <input data-k="idea" placeholder="Idée de cadeau" autocomplete="off" style="flex:1;min-width:130px">
@@ -2388,6 +2397,8 @@ Pense à mettre le prix avec ✏️.`:'Tout est déjà dans ta liste. 🙂'); re
   if(d.evdel){ const ev=findEv(d.evdel); if(confirm(`Supprimer « ${ev.name} » et sa liste de cadeaux ?`)){ S.events=S.events.filter(x=>x!==ev); save(); renderShop(); } return; }
   if(d.gstore){ const {e:ev,id}=splitRef(d.gstore), g=ev.gifts.find(x=>x.id===id), n=askStore(g.store); if(!n) return;
     g.store=n; const it=g.shopId&&S.shop.items.find(i=>i.id===g.shopId); if(it) it.store=n; save(); renderShop(); return; }
+  if(d.gedit){ giftEdit=d.gedit; renderShop(); const i=$('#tab-shop form[data-giftedit] [data-k=idea]'); if(i){ i.focus(); i.select(); } return; }
+  if(d.gcancel){ giftEdit=null; renderShop(); return; }
   if(d.gdel){ const {e:ev,id}=splitRef(d.gdel); ev.gifts=ev.gifts.filter(g=>g.id!==id); save(); renderShop(); return; }
   if(d.tdel){ const {e:ev,id}=splitRef(d.tdel); ev.todo=ev.todo.filter(x=>x.id!==id); save(); renderShop(); return; }
   if(d.gshop){ const {e:ev,id}=splitRef(d.gshop), g=ev.gifts.find(x=>x.id===id);
@@ -2427,6 +2438,13 @@ $('#tab-shop').addEventListener('submit',e=>{
   if(d.stockadd){ e.preventDefault(); const text=v('text'); if(!text) return;
     const n=parseFloat(String(v('n')).replace(',','.')); if(!(n>0)) return alert('Écris une quantité (ex : 3 ou 1,5).');
     S.stock.push({id:uid(),text,cat:v('cat')||'sale',n,u:v('u')||'piece'}); save(); renderShop(); return; }
+  if(d.giftedit){ e.preventDefault(); const {e:ev,id}=splitRef(d.giftedit), g=ev&&ev.gifts.find(x=>x.id===id); if(!g) return;
+    const idea=v('idea'); if(!idea) return alert('Écris le cadeau.');
+    const pr=parseAmt(v('price')); if(Number.isNaN(pr)) return alert('Prix invalide (exemple : 12,99).');
+    g.who=v('who'); g.idea=idea; g.price=pr||0; if(v('store')&&v('store')!=='__new') g.store=v('store');
+    const it=g.shopId&&S.shop.items.find(i=>i.id===g.shopId); // si le cadeau est déjà dans la liste de courses, on la met à jour aussi
+    if(it){ it.text=`🎁 ${g.idea}${g.who?' (pour '+g.who+')':''}`; it.price=+g.price||0; if(g.store) it.store=g.store; }
+    giftEdit=null; save(); renderShop(); return; }
   if(d.giftadd){ e.preventDefault(); const idea=v('idea'); if(!idea) return alert('Écris une idée de cadeau.');
     const p=parseAmt(v('price')); if(Number.isNaN(p)) return alert('Prix invalide (exemple : 12,99).');
     findEv(d.giftadd).gifts.push({id:uid(),who:v('who'),idea,price:p||0,store:v('store'),done:false}); save(); renderShop(); return; }
