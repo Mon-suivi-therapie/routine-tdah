@@ -1746,17 +1746,29 @@ function bfLink(){ const B=S.breakfast; if(B.linked||!S.stock.length) return;
   [[/petit.?pain|baguette|\bpains?\b/i,1],[/fromage|emmental|comté|vache qui rit|camembert|raclette/i,1],[/œuf|oeuf/i,2]].forEach(([re,q])=>{
     const st=S.stock.find(x=>re.test(x.text)); if(st&&!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=q; } });
   if(B.uses.length){ B.linked=true; save(); } }
-/* Produits « à tour de rôle » (ex. 4 soupes pour 36 dîners) : on se partage les repas, 1 seul par jour */
-const altIds=B=>{ const us=(B.uses||[]).filter(id=>S.stock.some(x=>x.id===id)); if(Array.isArray(B.alt)) return B.alt.filter(id=>us.includes(id)); const so=us.filter(id=>isSoup(S.stock.find(x=>x.id===id))); return so.length>1?so:[]; };
-function altAlloc(B,m){ const ids=altIds(B), res={}, cap={}; let left=m;
-  ids.forEach(id=>{ const st=S.stock.find(x=>x.id===id); cap[id]=Math.floor(st.n/(takeOf(st,B,id)||1)); res[id]=0; });
-  let open=ids.filter(id=>cap[id]>0);
-  while(left>0&&open.length){ const share=Math.max(1,Math.floor(left/open.length)); open.forEach(id=>{ const t=Math.max(0,Math.min(share,cap[id]-res[id],left)); res[id]+=t; left-=t; }); open=open.filter(id=>res[id]<cap[id]); }
-  return {res,missing:left}; }
+/* Produits « à tour de rôle » : plusieurs soupes, viandes, féculents ou légumes se partagent les repas (1 seul par repas et par groupe) */
+const GRP_LBL={soupe:'soupe',viande:'viande',feculent:'féculent',legume:'légume',choix:'au choix'};
+const autoGrp=st=>{ const t=NT(st); if(isSoup(st)) return 'soupe'; if(/\bpain|baguette|biscotte|brioche/.test(t)||/fromage|compote|yaourt|dessert|liegeois|creme|mousse|flan/.test(t)) return '';
+  if(['viande','charcut'].includes(st.cat)||/poulet|dinde|boeuf|steak|porc|veau|saucisse|jambon|cordon|escalope|nugget|burger|cuisse|lardon|poisson|saumon|thon/.test(t)) return 'viande';
+  if(FGN.starch.test(t)&&!/crepe|quiche|pizza|lasagne|croque|galette|tarte/.test(t)) return 'feculent';
+  if(FGN.veg.test(t)||VEGX.test(t)) return 'legume'; return ''; };
+const grpOf=(B,id)=>{ const st=S.stock.find(x=>x.id===id); if(!st) return ''; if(B.altg&&id in B.altg) return B.altg[id];
+  if(!B.altg&&Array.isArray(B.alt)) return B.alt.includes(id)?(isSoup(st)?'soupe':'choix'):''; return B===S.breakfast?'':autoGrp(st); };
+const altGroups=B=>{ const g={}; (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n) (g[n]=g[n]||[]).push(id); }); Object.keys(g).forEach(n=>{ if(g[n].length<2) delete g[n]; }); return g; };
+const altIds=B=>Object.values(altGroups(B)).flat();
+function altAlloc(B,m){ const res={}, miss={};
+  Object.entries(altGroups(B)).forEach(([n,ids])=>{ const cap={}; let left=m;
+    ids.forEach(id=>{ const st=S.stock.find(x=>x.id===id); cap[id]=Math.floor(st.n/(takeOf(st,B,id)||1)); res[id]=0; });
+    let open=ids.filter(id=>cap[id]>0);
+    while(left>0&&open.length){ const share=Math.max(1,Math.floor(left/open.length)); open.forEach(id=>{ const t=Math.max(0,Math.min(share,cap[id]-res[id],left)); res[id]+=t; left-=t; }); open=open.filter(id=>res[id]<cap[id]); }
+    miss[n]=left; });
+  return {res,miss}; }
+const habNeed=(k,id)=>{ const B=habOf(k), st=S.stock.find(x=>x.id===id); if(!st||!B.on||!(B.uses||[]).includes(id)) return 0; const m=bfMornings(k);
+  return altIds(B).includes(id)?(altAlloc(B,m).res[id]||0)*takeOf(st,B,id):takeOf(st,B,id)*m; };
 const keyIso=key=>addDays(S.shop.week||mondayOf(new Date()),+String(key).split('-')[0]);
-const bfSlot=(k='matin',iso)=>{ const B=habOf(k), A=altIds(B); let uses=[...(B.uses||[])];
-  if(A.length){ const day=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
-    uses=uses.filter(id=>!A.includes(id)||id===pick); }
+const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B); let uses=[...(B.uses||[])];
+  Object.values(G).forEach((A,gi)=>{ const day=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
+    uses=uses.filter(id=>!A.includes(id)||id===pick); });
   return {text:B.text,uses,q:{...(B.q||{})},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
 const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)?1:0);
@@ -2147,12 +2159,15 @@ function mealsHtml(){
 }
 function bfReserveHtml(used,k){
   const B=habOf(k), H=HABS[k], m=bfMornings(k), dl=B.until&&B.until>=todayKey();
-  const A=altIds(B), al=A.length?altAlloc(B,m):null, as=A.map(id=>S.stock.find(x=>x.id===id)).filter(Boolean);
-  const altRow=al&&as.length?(()=>{ const s0=as[0], per=takeOf(s0,B,s0.id)||1, tot=as.reduce((t,x)=>t+x.n,0), miss=al.missing*per;
-    return `<li><b>${unitTxt(s0.u,m*per)}</b> de ${as.map(x=>esc(shortName(x.text))).join(' <span class="sub">ou</span> ')} <span class="sub">· à tour de rôle, ${as.length} produits · tu en as ${unitTxt(s0.u,tot)} en tout</span>${miss>0?` <b class="negtxt">⚠️ il en manque ${unitTxt(s0.u,miss)}</b>`:' ✅'}</li>`; })():'';
-  const rows=altRow+used.filter(s=>!A.includes(s.id)).map(s=>{ const per=takeOf(s,B,s.id), need=per*m, other=plannedOf(s.id)-need, left=s.n-other, miss=need-left;
-    return `<li>${per?`<b>${unitTxt(s.u,need)}</b>`:'<span class="sub">quantité ?</span>'} de ${esc(shortName(s.text))} <span class="sub">· tu en as ${unitTxt(s.u,s.n)}</span>${per&&miss>0?` <b class="negtxt">⚠️ il en manque ${unitTxt(s.u,miss)}</b>`:per?' ✅':''}</li>`; }).join('');
-  const short=(al&&al.missing>0)||used.filter(s=>!A.includes(s.id)).some(s=>{ const per=takeOf(s,B,s.id); return per&&per*m>s.n-(plannedOf(s.id)-per*m); });
+  const A=altIds(B), G=altGroups(B), al=A.length?altAlloc(B,m):null;
+  const altRow=Object.entries(G).map(([n,ids])=>{ const as=ids.map(id=>S.stock.find(x=>x.id===id)).filter(Boolean), s0=as[0], per=takeOf(s0,B,s0.id)||1, tot=as.reduce((t,x)=>t+x.n,0), miss=al.miss[n]*per;
+    return `<li><b>${unitTxt(s0.u,m*per)}</b> de ${GRP_LBL[n]||n} : ${as.map(x=>esc(shortName(x.text))).join(' <span class="sub">ou</span> ')} <span class="sub">· à tour de rôle (${as.length}) · tu en as ${unitTxt(s0.u,tot)} en tout</span>${miss>0?` <b class="negtxt">⚠️ il en manque ${unitTxt(s0.u,miss)}</b>`:' ✅'}</li>`; }).join('');
+  const rows=altRow+used.filter(s=>!A.includes(s.id)).map(s=>{ const per=takeOf(s,B,s.id), total=plannedOf(s.id), miss=total-s.n;
+    // le même produit peut servir à plusieurs repas (fromage le matin + le soir) : on additionne tout
+    const parts=['matin','midi','soir'].map(h=>[h,habNeed(h,s.id)]).filter(x=>x[1]>0), habSum=parts.reduce((t,x)=>t+x[1],0), oth=Math.round((total-habSum)*100)/100;
+    const multi=parts.length>1||oth>0.004, detail=multi?` · ${parts.map(([h,n])=>HABS[h].ico+' '+unitTxt(s.u,n)).join(' + ')}${oth>0.004?' + autres repas '+unitTxt(s.u,oth):''}`:'';
+    return `<li>${per?`<b>${unitTxt(s.u,multi?total:per*m)}</b>${multi?' au total':''}`:'<span class="sub">quantité ?</span>'} de ${esc(shortName(s.text))} <span class="sub">${detail} · tu en as ${unitTxt(s.u,s.n)}</span>${per&&miss>0.004?` <b class="negtxt">⚠️ il en manque ${unitTxt(s.u,miss)}</b>`:per?' ✅':''}</li>`; }).join('');
+  const short=(al&&Object.values(al.miss).some(x=>x>0))||used.filter(s=>!A.includes(s.id)).some(s=>{ const per=takeOf(s,B,s.id); return per&&per*m>s.n-(plannedOf(s.id)-per*m); });
   const pl=m>1?H.pl:H.name;
   return `<div class="bfres"><label class="sub" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">🔒 Garder pour mes ${H.pl} jusqu'au <input type="date" data-bfuntil="${k}" value="${esc(B.until||'')}" min="${todayKey()}" style="width:auto"></label>
     <p class="sub" style="margin:6px 0">${dl?`<b>${m} ${pl}</b> d'ici le ${new Date(B.until+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}`:`Sans date : je garde de quoi faire <b>${m} ${pl}</b> (7 jours)`}. Ce stock est réservé : les autres repas ne le prennent pas.</p>
@@ -2175,8 +2190,8 @@ function habitHtml(k){
   const opts=S.stock.filter(s=>s.n>0||(B.uses||[]).includes(s.id));
   return `<div class="card routine"><h2>${H.ico} ${H.nm}</h2><form data-bfform="${k}" class="promoform">
     <input data-k="text" value="${esc(B.text||'')}" placeholder="${H.ph}" autocomplete="off" style="flex:1 1 100%">
-    ${opts.length?`<span class="sub" style="width:100%">Ce qu'il prend dans mon stock (0 = rien). Coche ☑ <b>↻</b> pour des produits <b>à tour de rôle</b> (ex : 4 soupes) : le total est partagé, 1 seul par repas.</span>
-    ${opts.map(s=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><input type="checkbox" data-bqalt="${s.id}" title="À tour de rôle avec les autres produits cochés ↻" ${altIds(B).includes(s.id)?'checked':''} style="flex:none;width:auto"><input type="text" inputmode="decimal" data-bq="${s.id}" data-bqr="${recoQty(s).n}" value="${(B.uses||[]).includes(s.id)?useQ(B,s.id):0}" style="width:60px;flex:none"> <span>${esc(shortName(s.text))} <span class="sub">(${unitTxt(s.u,s.n)}) · 👉 conseil : <b>${esc(recoQty(s).txt)}</b>${recoQty(s).n!==1||WEIGHT_U.includes(s.u)?` = ${unitTxt(s.u,recoQty(s).n)}`:''}</span></span></label>`).join('')}`:'<p class="sub">Ton stock est vide : ajoute d\'abord tes produits dans « Mon stock ».</p>'}
+    ${opts.length?`<span class="sub" style="width:100%">Ce qu'il prend dans mon stock (0 = rien). Choisis <b>↻</b> pour des produits <b>à tour de rôle</b> (ex : 4 soupes, 3 viandes, 2 féculents) : le total est partagé sur la période, 1 seul par repas.</span>
+    ${opts.map(s=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><select data-bqgrp="${s.id}" title="Groupe à tour de rôle" style="flex:none;width:auto;max-width:110px">${[['','—'],['soupe','↻ soupe'],['viande','↻ viande'],['feculent','↻ féculent'],['legume','↻ légume'],['choix','↻ au choix']].map(([v,l])=>`<option value="${v}" ${grpOf(B,s.id)===v||(!(s.id in (B.altg||{}))&&!(B.uses||[]).includes(s.id)&&autoGrp(s)===v&&B!==S.breakfast)?'selected':''}>${l}</option>`).join('')}</select><input type="text" inputmode="decimal" data-bq="${s.id}" data-bqr="${recoQty(s).n}" value="${(B.uses||[]).includes(s.id)?useQ(B,s.id):0}" style="width:60px;flex:none"> <span>${esc(shortName(s.text))} <span class="sub">(${unitTxt(s.u,s.n)}) · 👉 conseil : <b>${esc(recoQty(s).txt)}</b>${recoQty(s).n!==1||WEIGHT_U.includes(s.u)?` = ${unitTxt(s.u,recoQty(s).n)}`:''}</span></span></label>`).join('')}`:'<p class="sub">Ton stock est vide : ajoute d\'abord tes produits dans « Mon stock ».</p>'}
     ${(()=>{ const seen=new Set(), pend=S.shop.items.filter(x=>FOOD_CATS.includes(x.cat)&&!(x.price<0)&&!S.stock.some(y=>y.text===x.text)&&!seen.has(x.text)&&seen.add(x.text));
       return `<span class="sub" style="width:100%;margin-top:6px">➕ Pas encore en stock (de ma liste de courses) : mets une quantité pour l'ajouter, il sera réservé dès que tu l'auras acheté.</span>
       ${pend.map(x=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><input type="text" inputmode="decimal" data-bqnew="${esc(x.text)}" data-cat="${x.cat}" value="0" style="width:60px;flex:none"> <span>${esc(shortName(x.text))}</span></label>`).join('')}
@@ -2397,9 +2412,9 @@ Pense à mettre le prix avec ✏️.`:'Tout est déjà dans ta liste. 🙂'); re
   if(d.bfedit){ bfOpen=d.bfedit; renderShop(); return; }
   if(d.bfclose){ bfOpen=null; renderShop(); return; }
   if(d.bfbuy){ const B=habOf(d.bfbuy), m=bfMornings(d.bfbuy), add=[], A=altIds(B);
-    { const al=A.length&&altAlloc(B,m); if(al&&al.missing>0){ const s=A.map(id=>S.stock.find(x=>x.id===id)).sort((a,b)=>a.n-b.n)[0];
+    { const al=A.length&&altAlloc(B,m); if(al) Object.entries(altGroups(B)).forEach(([n,ids])=>{ if(!(al.miss[n]>0)) return; const s=ids.map(id=>S.stock.find(x=>x.id===id)).sort((a,b)=>a.n-b.n)[0];
       if(!S.shop.items.some(i=>i.m===S.shop.cur&&!i.done&&i.text===s.text)){ const old=[...S.shop.items].reverse().find(i=>i.text===s.text);
-        S.shop.items.push({id:uid(),cat:s.cat,text:s.text,qty:Math.min(al.missing,6),price:old?old.price:0,done:false,m:S.shop.cur,store:old?old.store:SHOP_DEF_STORE}); add.push(`${shortName(s.text)} (il manque ${al.missing} repas à tour de rôle, ajuste avec ✏️)`); } } }
+        S.shop.items.push({id:uid(),cat:s.cat,text:s.text,qty:Math.min(al.miss[n],6),price:old?old.price:0,done:false,m:S.shop.cur,store:old?old.store:SHOP_DEF_STORE}); add.push(`${shortName(s.text)} (il manque ${al.miss[n]} repas de ${GRP_LBL[n]||n} à tour de rôle, ajuste avec ✏️)`); } }); }
     (B.uses||[]).filter(id=>!A.includes(id)).map(id=>S.stock.find(s=>s.id===id)).filter(Boolean).forEach(s=>{ const per=takeOf(s,B,s.id), miss=per*m-(s.n-(plannedOf(s.id)-per*m));
       if(per&&miss>0&&!S.shop.items.some(i=>i.m===S.shop.cur&&!i.done&&i.text===s.text)){ const old=[...S.shop.items].reverse().find(i=>i.text===s.text);
         S.shop.items.push({id:uid(),cat:s.cat,text:s.text,qty:1,price:old?old.price:0,done:false,m:S.shop.cur,store:old?old.store:SHOP_DEF_STORE}); add.push(`${shortName(s.text)} (il en manque ${unitTxt(s.u,miss)})`); } });
@@ -2487,7 +2502,7 @@ $('#tab-shop').addEventListener('submit',e=>{
     const addNew=(text,cat,n)=>{ if(!text||!(n>0)) return; let st=S.stock.find(y=>y.text===text); if(!st){ st={id:uid(),text,cat:cat||'sale',n:0,u:guessUnit(text)}; S.stock.push(st); } if(!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=n; } };
     f.querySelectorAll('[data-bqnew]').forEach(i=>addNew(i.dataset.bqnew,i.dataset.cat,Math.round(parseFloat(String(i.value).replace(',','.'))*100)/100));
     { const ft=(f.querySelector('[data-bqfree]').value||'').trim(), fq=parseFloat(String(f.querySelector('[data-bqfreeq]').value).replace(',','.'))||1; if(ft) addNew(ft.charAt(0).toUpperCase()+ft.slice(1),guessCat(ft),fq); }
-    B.alt=[...f.querySelectorAll('[data-bqalt]:checked')].map(i=>i.dataset.bqalt).filter(id=>B.uses.includes(id));
+    B.altg={}; f.querySelectorAll('[data-bqgrp]').forEach(i=>{ if(B.uses.includes(i.dataset.bqgrp)) B.altg[i.dataset.bqgrp]=i.value; });
     if(d.bfform!=='matin'&&!B.on&&!B.setup&&(B.text||B.uses.length)){ B.on=true; B.since=todayKey(); }
     B.setup=true; bfOpen=null; save(); renderShop(); return; }
   if(d.stform){ e.preventDefault(); const st=S.stock.find(x=>x.id===d.stform); if(!st) return;
