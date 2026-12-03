@@ -1738,7 +1738,9 @@ let bfOpen=null;
 const HABS={matin:{ico:'🥐',name:'petit-déj',pl:'petits-déj',nm:'Mon petit-déj habituel',each:'chaque matin',ph:'Ex : petit pain, fromage, 2 œufs'},
   midi:{ico:'☀️',name:'déjeuner',pl:'déjeuners',nm:'Mon déjeuner habituel',each:'chaque midi',ph:'Ex : légumes, féculents, yaourt'},
   soir:{ico:'🌙',name:'dîner',pl:'dîners',nm:'Mon dîner habituel',each:'chaque soir',ph:'Ex : soupe, fromage, pain de mie'}};
-const habOf=k=>{ if(k==='matin') return S.breakfast; const n=k==='midi'?'lunch':'dinner'; return S[n]||(S[n]={on:false,text:'',uses:[],q:{},linked:true}); };
+const HAB_DEF={midi:'Légumes + viande + 50 g de féculent (sauf plat complet) + dessert plaisir (liégeois, crème dessert, mousse, flan…)',soir:'Soupe + viande + 30 g de féculent (sauf plat complet : crêpes au jambon, cordon bleu…) + compote + fromage + pain de mie'};
+const habOf=k=>{ if(k==='matin') return S.breakfast; const n=k==='midi'?'lunch':'dinner', B=S[n]||(S[n]={on:false,text:'',uses:[],q:{},linked:true});
+  if(!B.seeded){ B.seeded=1; if(!B.text&&!(B.uses||[]).length&&!B.setup){ B.text=HAB_DEF[k]; B.on=true; B.since=todayKey(); } } return B; };
 const habK=key=>String(key).split('-')[1];
 function bfLink(){ const B=S.breakfast; if(B.linked||!S.stock.length) return;
   [[/petit.?pain|baguette|\bpains?\b/i,1],[/fromage|emmental|comté|vache qui rit|camembert|raclette/i,1],[/œuf|oeuf/i,2]].forEach(([re,q])=>{
