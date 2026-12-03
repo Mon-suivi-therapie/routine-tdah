@@ -402,6 +402,7 @@ details[open] .chev{transform:rotate(180deg)}
 
 <div class="overlay hidden" id="assist"></div>
 <div class="overlay hidden" id="panic"></div>
+<div class="overlay hidden" id="back"></div>
 <nav id="nav"><div class="panel">
   <button data-tab="today" class="on"><span>✅</span>Aujourd'hui</button>
   <button data-tab="focus"><span>🎯</span>Focus</button>
@@ -500,7 +501,7 @@ function setDone(id,v,day){
   save();
   if(Math.floor(S.points/100)>Math.floor(old/100)) setTimeout(()=>pop('🆙'),600);
 }
-const visSteps = r => (S.energy==='low'||isAway()) ? r.steps.filter(s=>s.core) : r.steps;
+const visSteps = r => (S.energy==='low'||isAway()||backIdx()===0) ? r.steps.filter(s=>s.core) : r.steps;
 const allSteps = () => S.routines.flatMap(visSteps);
 function progress(){
   const all=allSteps(); const n=all.filter(s=>done(s.id)).length;
@@ -559,6 +560,7 @@ function renderHeader(){
   if(p.n===0) m=MSGS[0][1];
   if(p.pct===100 && p.total>0 && S.reward) m+=' 🎁 Ta récompense : '+S.reward;
   if(isAway()) m='🏖️ Tu n\'es pas à la maison : seul l\'essentiel compte, le reste attend ton retour. Profite ! '+(p.pct===100?m:'');
+  else if(backIdx()>=0) m=backIdx()===0?'🏠 Bon retour ! Journée de remise en route : l\'essentiel d\'abord, le reste arrive les jours suivants, pas tout d\'un coup. 💜 ':'🏠 Retour en douceur (jour '+(backIdx()+1)+'/'+S.back.ramp+') : charge encore allégée. '+(p.pct===100?m:'');
   else if(S.energy==='low') m='Journée à faible énergie : seul l\'essentiel compte aujourd\'hui. C\'est déjà bien. 💜 '+(p.pct===100?m:'');
   $('#encourage').textContent=m;
 }
@@ -629,6 +631,7 @@ const curSlot=()=>{ const h=new Date().getHours(); return SLOTS.find(s=>h>=s.fro
 // Un « plus tard » ou un créneau ne vaut que pour la journée : le lendemain tout revient à « à placer ».
 function slotOf(t){
   const k=todayKey();
+  if(t.laterUntil && k<=t.laterUntil) return 'later'; // retour d'absence : tâche étalée sur les jours suivants
   if(t.slot==='later' && t.laterDate===k) return 'later';
   if(SLOTS.some(s=>s.id===t.slot) && t.planDate===k) return t.slot;
   return 'today';
@@ -648,7 +651,7 @@ function planDay(){
   const open=S.tasks.filter(t=>!t.done && slotOf(t)!=='later')
     .sort((a,b)=>(b.top?1:0)-(a.top?1:0)||String(a.date).localeCompare(String(b.date)));
   if(!open.length){ planNote='Rien à planifier pour le moment. 😌'; return renderToday(); }
-  const base=S.energy==='low'?1:2; // 2 tâches max par moment (1 si énergie basse)
+  const base=(S.energy==='low'||backIdx()===0)?1:2; // 2 tâches max par moment (1 si énergie basse)
   const caps=SLOTS.filter(s=>s.plan&&h<s.to-1).map(s=>({s,n:0,cap:Math.max(1,base-(routineLoad(s)>=30?1:0))}));
   let placed=0,later=0;
   for(const t of open){
@@ -1099,7 +1102,7 @@ function countsFromHome(){
 function findTask(id){ for(const room of S.home.rooms){ const t=room.tasks.find(x=>x.id===id); if(t) return {t,room}; } return null; }
 const weekMin=()=>S.home.rooms.reduce((a,r)=>a+r.tasks.reduce((b,t)=>b+(+t.min||0)*7/freqN(t),0),0);
 // Budget du jour : s'adapte au nombre de pièces (plus de pièces = un peu plus par jour, jamais beaucoup)
-function dayBudget(){ if(S.energy==='low') return 10; return Math.min(25,Math.max(15,Math.ceil(weekMin()/6))); }
+function dayBudget(){ if(S.energy==='low') return 10; const bi=backIdx(); if(bi===0) return 10; if(bi===1) return 15; return Math.min(25,Math.max(15,Math.ceil(weekMin()/6))); }
 const tooBig=()=>weekMin()>dayBudget()*7; // logement trop grand pour tout faire à ce rythme
 function dueTasks(){
   const out=[];
@@ -1116,7 +1119,7 @@ function dueTasks(){
 function pickToday(){ // la liste du jour est figée : cocher ne fait pas apparaître de nouvelles tâches
   const H=S.home, k=todayKey();
   if(H.pick && H.pick.date===k){ H.pick.ids=H.pick.ids.filter(findTask); return; }
-  const budget=dayBudget(), max=S.energy==='low'?3:6; let used=0; const ids=[];
+  const budget=dayBudget(), max=(S.energy==='low'||backIdx()===0)?3:6; let used=0; const ids=[];
   for(const x of dueTasks()){ if(ids.length>=max) break; if(!x.fixed&&ids.length&&used+x.t.min>budget) continue; ids.push(x.t.id); used+=x.t.min; }
   H.pick={date:k,ids}; save();
 }
@@ -1201,7 +1204,7 @@ function springUnits(){
 function springCands(){ const sp=springOf(), cw=springWeek();
   return springUnits().filter(u=>u.week<=cw).flatMap(u=>u.steps.map(s=>({s,u}))).filter(x=>!sp.done[x.s.id]); }
 function springPick(){ const sp=springOf(), k=todayKey(); if(sp.pick&&sp.pick.date===k) return;
-  sp.pick={date:k,ids:springCands().slice(0,S.energy==='low'?1:2).map(x=>x.s.id)}; save(); }
+  sp.pick={date:k,ids:springCands().slice(0,(S.energy==='low'||backIdx()===0)?1:2).map(x=>x.s.id)}; save(); }
 function springMore(){ const sp=springOf(), x=springCands().find(c=>!sp.pick.ids.includes(c.s.id)); if(x){ sp.pick.ids.push(x.s.id); save(); } }
 function springHtml(){
   const H=S.home, sp=springOf(), units=springUnits();
@@ -2436,9 +2439,10 @@ const AWAY_TYPES={vac:'🏖️ En vacances',out:'🚪 Pas à la maison'};
 function isAway(){ const k=todayKey(); return !!(S.away&&S.away.from<=k&&k<=S.away.until); }
 function awayDay(k){ return (S.awayHist||[]).some(r=>r.from<=k&&k<=r.until)||!!(S.away&&S.away.from<=k&&k<=S.away.until); }
 const dLabel=iso=>new Date(iso+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
-if(S.away&&S.away.until<todayKey()){ (S.awayHist=S.awayHist||[]).push(S.away); S.away=null; } // absence terminée : on l'archive
+if(S.away&&S.away.until<todayKey()){ (S.awayHist=S.awayHist||[]).push(S.away); S.backAsk={days:Math.max(1,Math.round((new Date(S.away.until)-new Date(S.away.from))/864e5)+1)}; S.away=null; } // absence terminée : on l'archive
 function awayBanner(){
-  if(!isAway()) return '';
+  if(!isAway()) return S.backAsk?`<div class="card awaycard"><h2>🏠 Bon retour !</h2><p class="sub">Tu étais absent·e environ ${S.backAsk.days} jour${S.backAsk.days>1?'s':''}. Je peux adapter tes tâches d'aujourd'hui et des jours suivants pour une remise en route douce.</p>
+    <div class="row" style="justify-content:flex-start"><button class="primary" data-backopen="1">✨ Adapter mes jours</button><button class="ghost" data-backdismiss="1">Non merci</button></div></div>`:'';
   return `<div class="card awaycard"><h2>${AWAY_TYPES[S.away.type]||AWAY_TYPES.vac}</h2><p class="sub">Jusqu'au ${esc(dLabel(S.away.until))}. Tes routines ne gardent que l'essentiel, le ménage est en pause, et ta série ne se casse pas.</p>
     <div class="row" style="justify-content:flex-start"><button class="primary" data-awayend="1">🏠 Je suis rentré·e</button></div></div>`;
 }
@@ -2462,6 +2466,45 @@ function renderAwayCard(){ const c=$('#awayCard'); if(c) c.innerHTML=`<h2>🏖�
 function refreshAway(){ renderAll(); renderAwayCard(); if(!$('#tab-home').classList.contains('hidden')&&S.home) renderHome(); }
 function awayHtml(){
   return `<div class="card awaycard"><h2>🏖️ Pas à la maison</h2>${awayForm()}</div>${tripHtml()}`;
+}
+
+/* ---------- Retour à la maison : adapter aujourd'hui et les jours suivants ---------- */
+function backIdx(){ if(!S.back) return -1; const i=daysSince(S.back.from); return i>=0&&i<S.back.ramp?i:-1; }
+const minDate=(a,b)=>a<b?a:b;
+function openBack(n){
+  const T=[['Défaire la valise / les sacs',15,n>=2],['Lancer une lessive',5,n>=3],['Trier le courrier',10,true],['Arroser les plantes',3,n>=7],['Vérifier le frigo (jeter, noter les courses)',10,false],['Remettre mes médicaments à leur place',2,false]];
+  const ramp=n<=2?1:n<=6?2:3;
+  $('#back').innerHTML=`<div class="card assist"><h2>🏠 Bon retour !</h2>
+    <p class="sub">Absence d'environ ${n} jour${n>1?'s':''}. Je prépare une remise en route douce :</p>
+    <ul class="tips"><li><b>Aujourd'hui</b> : tes priorités ⭐ et l'essentiel. Le reste est étalé sur les jours suivants, rien n'est perdu.</li>
+    <li><b>${ramp} jour${ramp>1?'s':''} allégé${ramp>1?'s':''}</b> : moins de tâches, ménage progressif.</li>
+    <li>Ton ménage et ton grand ménage sont décalés de ${n} jour${n>1?'s':''} : pas de retard à rattraper d'un coup.</li></ul>
+    <h3 style="margin:10px 0 2px;font-size:1rem">Au retour, j'ajoute à aujourd'hui :</h3>
+    ${T.map(([t,m,on])=>`<label class="step" style="cursor:pointer;padding:8px 4px"><input type="checkbox" data-bt="${esc(t)}" data-min="${m}" ${on?'checked':''} style="width:24px;height:24px;flex:none"><span class="t" style="flex:1">${esc(t)}</span><span class="chip">${m} min</span></label>`).join('')}
+    <div class="choices" style="margin-top:12px"><button class="primary" data-backgo="${n}">✨ Adapter mes jours</button>
+      <button class="ghost" data-backskip="${n}">Juste noter mon retour</button><button class="ghost" data-backcancel="1">Annuler</button></div></div>`;
+  $('#back').classList.remove('hidden');
+}
+function doReturn(n,picked,skipPlan){
+  const k=todayKey();
+  if(S.away){ if(S.away.from<=k) (S.awayHist=S.awayHist||[]).push({...S.away,until:k}); S.away=null; }
+  S.backAsk=null;
+  if(!skipPlan){
+    const rest=S.tasks.filter(t=>!t.done&&!t.top).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+    S.tasks.filter(t=>!t.done&&t.top).forEach(t=>{ t.slot='today'; t.laterUntil=null; });
+    rest.forEach((t,j)=>{
+      if(j===0&&picked.length<2){ t.slot='today'; t.laterUntil=null; return; } // une tâche de plus, seulement si peu de tâches de retour
+      const hold=Math.min(5,Math.floor((j-(picked.length<2?1:0))/2)); // 2 tâches de plus par jour, au maximum sur 6 jours
+      t.slot='later'; t.laterDate=k; t.laterUntil=addDays(k,hold);
+    });
+    picked.forEach(([text,min])=>S.tasks.push({id:uid(),text,done:false,top:false,date:k,doneOn:null,slot:'today',min}));
+    S.back={from:k,ramp:n<=2?1:n<=6?2:3,away:n};
+    (S.homes||[]).forEach(h=>{ const H=h.data; if(!H) return;
+      for(const id in (H.last||{})) H.last[id]=minDate(addDays(H.last[id],n),k);
+      H.pick=null;
+      if(H.spring){ if(H.spring.active&&H.spring.start) H.spring.start=minDate(addDays(H.spring.start,n),k); H.spring.pick=null; } });
+  }
+  save(); $('#back').classList.add('hidden'); pop('🏠'); focusFor=null; refreshAway();
 }
 /* Valise : quantités selon la durée */
 const TRIP_GROUPS=['👕 Vêtements','🧺 Lessive sur place','🧴 Toilette','💊 Santé','🔌 Utile','🏠 Avant de partir','🐱 Les chats'];
@@ -2567,7 +2610,12 @@ function catsHtml(){
 /* Clics, cases et formulaires : vacances, valise, chats (dans Ménage, Routines et Aujourd'hui) */
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return; const d=b.dataset;
-  if(d.awayend){ if(S.away){ if(S.away.from<=todayKey()) (S.awayHist=S.awayHist||[]).push({...S.away,until:todayKey()}); S.away=null; save(); pop('🏠'); refreshAway(); } return; }
+  if(d.awayend){ if(S.away){ if(S.away.from<=todayKey()&&S.away.type!==undefined&&isAway()){ openBack(Math.max(1,daysSince(S.away.from))); } else { S.away=null; save(); refreshAway(); } } return; }
+  if(d.backopen){ openBack(S.backAsk?S.backAsk.days:1); return; }
+  if(d.backdismiss){ S.backAsk=null; save(); refreshAway(); return; }
+  if(d.backgo){ doReturn(+d.backgo,[...document.querySelectorAll('#back [data-bt]:checked')].map(c=>[c.dataset.bt,+c.dataset.min])); return; }
+  if(d.backskip){ doReturn(+d.backskip,[],true); return; }
+  if(d.backcancel){ $('#back').classList.add('hidden'); return; }
   if(d.tripd){ tripDraft.d=+d.tripd; renderHome(); return; }
   if(d.tripgo){ S.trip={d:tripDraft.d,o:{...tripDraft.o},items:tripItems(tripDraft.d,tripDraft.o)}; tripDraft=null; save(); renderHome(); return; }
   if(d.tripcancel){ tripDraft=null; renderHome(); return; }
