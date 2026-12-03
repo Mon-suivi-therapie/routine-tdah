@@ -1433,9 +1433,16 @@ function renderShop(){
     ${x.price>0?`<button class="ghost" data-promo-open="${x.id}" aria-label="Promo" title="Ajouter ou changer une promo">🏷️</button>`:''}
     <button class="ghost" data-shdel="${x.id}" aria-label="Supprimer">✕</button></span>
     ${shopEditOpen===x.id?editForm(x):shopPromoOpen===x.id?promoForm(x):''}</div>`; };
-  const groups=SHOP_CATS.map(([k,e,n])=>{ const g=it.filter(x=>x.cat===k).sort((a,b)=>a.done-b.done); if(!g.length) return '';
+  const catIdx=k=>SHOP_CATS.findIndex(c=>c[0]===k);
+  const byStore=!S.shop.store&&S.shop.stores.length>1&&new Set(it.map(x=>x.store||SHOP_DEF_STORE)).size>0;
+  const storeGroups=()=>{ const names=[...S.shop.stores]; it.forEach(x=>{ const n=x.store||SHOP_DEF_STORE; if(!names.includes(n)) names.push(n); });
+    return names.map(n=>{ const g=it.filter(x=>(x.store||SHOP_DEF_STORE)===n).sort((a,b)=>a.done-b.done||catIdx(a.cat)-catIdx(b.cat)); if(!g.length) return '';
+      const gl=g.filter(x=>!x.done&&!(x.price<0)).length;
+      return `<div class="card routine"><h2>🏪 ${esc(n)} <span class="chip">${gl?gl+' à prendre':'✓ tout pris'}</span> <span class="chip">~${euro(sumOf(g.filter(x=>!x.done)))}</span> <button class="ghost" data-shshare="${esc(n)}" title="Partager ou copier la liste de ce magasin">📤 Partager</button></h2>${g.map(row).join('')}</div>`; }).join(''); };
+  const groups0=SHOP_CATS.map(([k,e,n])=>{ const g=it.filter(x=>x.cat===k).sort((a,b)=>a.done-b.done); if(!g.length) return '';
     const gl=g.filter(x=>!x.done&&!(x.price<0)).length;
     return `<div class="card routine"><h2>${e} ${n} <span class="chip">${gl?gl+' à prendre':'✓ tout pris'}</span></h2>${g.map(row).join('')}</div>`; }).join('');
+  const groups=byStore?storeGroups():groups0;
   const prevM=Object.keys(S.shop.items.reduce((o,x)=>(o[x.m]=1,o),{})).filter(k=>k<S.shop.cur).sort().pop();
   $('#tab-shop').innerHTML=shopHead()+budgetCard()+`<div class="card"><h2>🛒 Ma liste de courses${S.shop.store?` <span class="chip">🏪 ${esc(S.shop.store)}</span>`:''}</h2>
     ${storeBar(all)}
@@ -1471,6 +1478,9 @@ $('#tab-shop').addEventListener('click',e=>{
   if(b.dataset.promoOpen){ shopPromoOpen=shopPromoOpen===b.dataset.promoOpen?null:b.dataset.promoOpen; shopEditOpen=null; renderShop(); return; }
   if(b.dataset.promoclose){ shopPromoOpen=shopEditOpen=null; renderShop(); return; }
   if(b.dataset.promodel){ const x=S.shop.items.find(i=>i.id===b.dataset.promodel); if(x) delete x.promo; shopPromoOpen=null; save(); renderShop(); return; }
+  if(b.dataset.shshare!==undefined){ const n=b.dataset.shshare, g=shopItems().filter(x=>(x.store||SHOP_DEF_STORE)===n&&!x.done&&!(x.price<0));
+    const txt=`🛒 ${n} :`+g.map(x=>`\n• ${x.text}${x.qty>1?' ×'+x.qty:''}`).join('');
+    if(navigator.share) navigator.share({text:txt}).catch(()=>{}); else if(navigator.clipboard) navigator.clipboard.writeText(txt).then(()=>{ shopNote='📋 Liste de '+esc(n)+' copiée.'; renderShop(); }); return; }
   if(b.dataset.shdel){ S.shop.items=S.shop.items.filter(i=>i.id!==b.dataset.shdel); save(); renderShop(); return; }
   if(b.dataset.shq){ const x=S.shop.items.find(i=>i.id===b.dataset.id); if(x){ x.qty=Math.max(1,(x.qty||1)+(+b.dataset.shq)); save(); renderShop(); } return; }
   const a=b.dataset.shact;
