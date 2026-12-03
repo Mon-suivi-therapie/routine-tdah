@@ -1753,7 +1753,7 @@ const autoGrp=st=>{ const t=NT(st); if(isSoup(st)) return 'soupe'; if(/\bpain|ba
   if(FGN.starch.test(t)&&!/crepe|quiche|pizza|lasagne|croque|galette|tarte/.test(t)) return 'feculent';
   if(FGN.veg.test(t)||VEGX.test(t)) return 'legume'; return ''; };
 const grpOf=(B,id)=>{ const st=S.stock.find(x=>x.id===id); if(!st) return ''; if(B.altg&&id in B.altg) return B.altg[id];
-  if(!B.altg&&Array.isArray(B.alt)) return B.alt.includes(id)?(isSoup(st)?'soupe':'choix'):''; return B===S.breakfast?'':autoGrp(st); };
+  return B===S.breakfast?'':autoGrp(st); };
 const altGroups=B=>{ const g={}; (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n) (g[n]=g[n]||[]).push(id); }); Object.keys(g).forEach(n=>{ if(g[n].length<2) delete g[n]; }); return g; };
 const altIds=B=>Object.values(altGroups(B)).flat();
 function altAlloc(B,m){ const res={}, miss={};
