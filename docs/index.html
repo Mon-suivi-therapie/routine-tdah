@@ -1880,15 +1880,16 @@ const CHEESE=/fromage(?! blanc)|emmental|comte|camembert|chevre|brie|vache qui r
 const DESSERT_OK=/compote|yaourt|yogourt|fromage blanc|skyr|petit suisse|pomme|poire|banane|orange|clementine|mandarine|kiwi|fraise|framboise|myrtille|raisin|ananas|mangue|peche|abricot|prune|fruit/;
 const DESSERT_TREAT=/liegeois|creme dessert|danette|mousse|flan|gateau|cookie|biscuit|chocolat|glace|tarte|patisserie/;
 /* Fin de repas habituelle (mon petit plaisir du midi, fromage + pain + compote le soir…) */
-const END_DEF={midi:'liégeois',soir:'fromage, pain de mie complet, compote'};
+const END_DEF={midi:'légumes, dessert plaisir',soir:'soupe, compote, fromage, pain de mie'};
+if(!S.endHabV2){ S.endHabit={...END_DEF}; S.endHabV2=1; try{ localStorage.setItem('routine-tdah', JSON.stringify(S)); }catch(e){} } // mes nouvelles habitudes midi / soir, appliquées une seule fois
 const endHab=slot=>{ if(!S.endHabit) S.endHabit={...END_DEF}; return String(S.endHabit[slot]||'').trim(); };
 function endHabItems(slot){
   const raw=endHab(slot).split(/[,+\n]| et /).map(w=>w.trim()).filter(Boolean), ws=raw.map(w=>noAcc(w)), free=s=>availOf(s)>0, out=[], miss=[];
   // un plat complet (crêpe jambon fromage, quiche…) n'est pas « le fromage » ou « le pain » de fin de repas
   const dish=s=>FGN.prot.test(NT(s))&&FGN.starch.test(NT(s))&&!/^(fromage|pain)/.test(NT(s).trim());
-  ws.forEach((w,k)=>{ const L=S.stock.filter(s=>free(s)&&(!dish(s)||NT(s).trim()===w)), parts=w.split(/\s+/);
-    const syn=/^fromages?$/.test(w)?CHEESE:/^fruits?$/.test(w)?DESSERT_OK:/^pains?$/.test(w)?/\bpain|baguette/:null;
-    const x=L.find(s=>NT(s).includes(w))||(syn&&L.find(s=>syn.test(NT(s))))||L.find(s=>parts.every(p=>NT(s).includes(p)))||L.find(s=>NT(s).includes(parts[0].replace(/s$/,'')));
+  ws.forEach((w,k)=>{ const L=S.stock.filter(s=>free(s)&&(!dish(s)||NT(s).trim()===w)&&!(/^legumes?$/.test(w)&&isSoup(s))), parts=w.split(/\s+/);
+    const rx=re=>s=>re.test(NT(s)), syn=/^fromages?$/.test(w)?rx(CHEESE):/^fruits?$/.test(w)?rx(DESSERT_OK):/^pains?( de mie)?$/.test(w)?rx(/\bpain|baguette/):/^soupes?$/.test(w)?isSoup:/^legumes?$/.test(w)?(s=>FGN.veg.test(NT(s))&&!isSoup(s)):/^(dessert( plaisir)?|plaisir|gourmandise)$/.test(w)?rx(DESSERT_TREAT):null;
+    const x=L.find(s=>NT(s).includes(w))||(syn&&L.find(syn))||L.find(s=>parts.every(p=>NT(s).includes(p)))||L.find(s=>NT(s).includes(parts[0].replace(/s$/,'')));
     if(x&&!out.includes(x)) out.push(x); else if(!x) miss.push(raw[k]); });
   return {out,miss};
 }
@@ -2039,7 +2040,7 @@ function ideaPickHtml(slot){
         :`<b>${esc(used.length?used.map(s=>shortName(s.text)).join(' + '):x.text)}</b>${used.length?`<br><span class="sub">${used.map(s=>`${esc(shortName(s.text))} : ${esc(qt(s))}`).join(' · ')}</span>`:''}`;
       return `<button type="button" class="ideaopt" data-ipick="${i}"><span class="ideanum">${i+1}</span><span style="flex:1;min-width:0;text-align:left">${body}${S.health.on&&balanceOf(x,slot).ok?' <span class="sub">· ⚖️ équilibré</span>':''}</span></button>`; }).join('')}
     ${L.length<2?'<p class="sub">Je n\'ai pas trouvé d\'autre idée avec ton stock.</p>':''}
-    ${slot==='midi'||slot==='soir'?`<label class="sub endhab">🍮 Ma fin de repas habituelle ${slot==='midi'?'le midi':'le soir'} : <input data-endhab="${slot}" value="${esc(endHab(slot))}" placeholder="vide = je choisis pour toi" autocomplete="off"></label>
+    ${slot==='midi'||slot==='soir'?`<label class="sub endhab">🍮 Mes habitudes ${slot==='midi'?'du midi (ex : légumes, dessert plaisir)':'du soir (ex : soupe, compote, fromage, pain de mie)'} : <input data-endhab="${slot}" value="${esc(endHab(slot))}" placeholder="vide = je choisis pour toi" autocomplete="off"></label>
       ${(L[0]&&L[0].habMiss||[]).length?`<span class="sub">⚠️ Plus dans ton stock : <b>${esc(L[0].habMiss.join(', '))}</b>. <button type="button" class="ghost" data-endbuy="${slot}">🛒 Ajouter à ma liste</button></span>`:''}`:''}
     <div class="row" style="justify-content:flex-start;margin:4px 0 0"><button type="button" class="ghost" data-imore="1">🔄 Autres idées</button><button type="button" class="ghost" data-iclose="1">Annuler</button></div></div>`;
 }
