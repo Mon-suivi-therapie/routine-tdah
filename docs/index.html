@@ -1740,7 +1740,9 @@ const HABS={matin:{ico:'🥐',name:'petit-déj',pl:'petits-déj',nm:'Mon petit-d
   soir:{ico:'🌙',name:'dîner',pl:'dîners',nm:'Mon dîner habituel',each:'chaque soir',ph:'Ex : soupe, fromage, pain de mie'}};
 const HAB_DEF={midi:'Légumes + viande + 50 g de féculent (sauf plat complet) + dessert plaisir (liégeois, crème dessert, mousse, flan…)',soir:'Soupe + viande + 30 g de féculent (sauf plat complet : crêpes au jambon, cordon bleu…) + compote + fromage + pain de mie'};
 const habOf=k=>{ if(k==='matin') return S.breakfast; const n=k==='midi'?'lunch':'dinner', B=S[n]||(S[n]={on:false,text:'',uses:[],q:{},linked:true});
-  if(!B.seeded){ B.seeded=1; if(!B.text&&!(B.uses||[]).length&&!B.setup){ B.text=HAB_DEF[k]; B.on=true; B.since=todayKey(); } } return B; };
+  if(!B.seeded){ B.seeded=1; if(!B.text&&!(B.uses||[]).length&&!B.setup){ B.text=HAB_DEF[k]; B.on=true; B.since=todayKey(); } }
+  if(B.altg&&!B.altgV){ Object.keys(B.altg).forEach(i=>{ if(B.altg[i]==='choix') delete B.altg[i]; }); B.altgV=1; } // ancien groupe « au choix » : retour au classement par catégorie
+  return B; };
 const habK=key=>String(key).split('-')[1];
 function bfLink(){ const B=S.breakfast; if(B.linked||!S.stock.length) return;
   [[/petit.?pain|baguette|\bpains?\b/i,1],[/fromage|emmental|comté|vache qui rit|camembert|raclette/i,1],[/œuf|oeuf/i,2]].forEach(([re,q])=>{
