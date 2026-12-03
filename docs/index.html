@@ -224,6 +224,9 @@ button.storechip{cursor:pointer;min-height:28px}
 .accrow input[data-f=name]{flex:1 1 auto}
 .accrow input.amt{width:82px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
 .accrow>span{margin-left:-2px}
+.accrow .mvbtns{display:flex;flex:none;gap:0}
+.accrow .mvbtns button{min-width:28px;padding:0 2px;min-height:40px}
+.accrow button:disabled{opacity:.25}
 .accrow input[type=checkbox]{appearance:none;-webkit-appearance:none;width:26px;height:26px;min-height:0;flex:none;border-radius:50%;border:3px solid var(--line-strong);background:var(--card);padding:0;display:grid;place-items:center;cursor:pointer}
 .accrow input[type=checkbox]::after{content:"✓";color:#fff;font-weight:800;font-size:.85rem;transform:scale(0);transition:transform .15s}
 .accrow input[type=checkbox]:checked{background:var(--ok);border-color:var(--ok)}
@@ -1539,8 +1542,9 @@ function moneyLines(kind,title,emoji){
   const m=accMonth(), a=m[kind];
   return `<div class="card routine"><h2>${emoji} ${title} <span class="chip" data-tot="${kind}">${euro(accSum(a))}</span></h2>
     <p class="sub" style="margin:0 0 4px">Coche quand c'est ${kind==='exp'?'<b>prélevé</b> (déjà sorti du compte)':'<b>reçu</b> (déjà sur le compte)'}.</p>
-    ${a.map(l=>`<div class="step accrow ${l.paid?'paid':''}"><input type="checkbox" data-acc="${kind}" data-id="${l.id}" data-f="paid" ${l.paid?'checked':''} title="${kind==='exp'?'Déjà prélevé':'Déjà reçu'}" aria-label="${kind==='exp'?'Déjà prélevé':'Déjà reçu'} : ${esc(l.name)}"><input data-acc="${kind}" data-id="${l.id}" data-f="name" value="${esc(l.name)}" aria-label="Nom" autocomplete="off">
+    ${a.map((l,li)=>`<div class="step accrow ${l.paid?'paid':''}"><input type="checkbox" data-acc="${kind}" data-id="${l.id}" data-f="paid" ${l.paid?'checked':''} title="${kind==='exp'?'Déjà prélevé':'Déjà reçu'}" aria-label="${kind==='exp'?'Déjà prélevé':'Déjà reçu'} : ${esc(l.name)}"><input data-acc="${kind}" data-id="${l.id}" data-f="name" value="${esc(l.name)}" aria-label="Nom" autocomplete="off">
       <input data-acc="${kind}" data-id="${l.id}" data-f="amt" value="${amtVal(l.amt)}" placeholder="— €" inputmode="decimal" autocomplete="off" aria-label="Montant en euros" class="amt">
+      <span class="mvbtns"><button class="ghost" data-accmove="-1" data-acc="${kind}" data-id="${l.id}" aria-label="Monter la ligne" ${li===0?'disabled':''}>↑</button><button class="ghost" data-accmove="1" data-acc="${kind}" data-id="${l.id}" aria-label="Descendre la ligne" ${li===a.length-1?'disabled':''}>↓</button></span>
       <button class="ghost" data-accdel="${kind}" data-id="${l.id}" aria-label="Supprimer la ligne">✕</button></div>`).join('')}
     <button class="ghost" data-accadd="${kind}" style="margin-top:8px">➕ Ajouter une ligne</button></div>`;
 }
@@ -1616,6 +1620,8 @@ $('#tab-money').addEventListener('click',e=>{
     S.acc.months[S.acc.cur]=src?{exp:cp(src.exp),inc:cp(src.inc)}:{exp:[],inc:[]}; save(); renderMoney(); return; }
   if(b.dataset.accadd){ const kind=b.dataset.accadd, l={id:uid(),name:kind==='exp'?'Nouvelle dépense':'Nouveau revenu',amt:null};
     accMonth()[kind].push(l); save(); renderMoney(); const i=$(`#tab-money input[data-id="${l.id}"][data-f=name]`); if(i){ i.focus(); i.select(); } return; }
+  if(b.dataset.accmove){ const arr=accMonth()[b.dataset.acc], i=arr.findIndex(x=>x.id===b.dataset.id), j=i+(+b.dataset.accmove);
+    if(i>=0&&j>=0&&j<arr.length){ [arr[i],arr[j]]=[arr[j],arr[i]]; save(); renderMoney(); const nb=$(`#tab-money button[data-accmove="${b.dataset.accmove}"][data-id="${b.dataset.id}"]`); if(nb&&!nb.disabled) nb.focus(); } return; }
   if(b.dataset.accdel){ const m=accMonth(), kind=b.dataset.accdel, l=m[kind].find(x=>x.id===b.dataset.id);
     if(l&&(l.amt==null||confirm(`Supprimer la ligne « ${l.name} » ?`))){ m[kind]=m[kind].filter(x=>x!==l); save(); renderMoney(); } return; }
   if(b.dataset.accdelmonth&&confirm(`Supprimer tous les comptes de ${monthLabel(S.acc.cur).toLowerCase()} ? C'est définitif.`)){ delete S.acc.months[S.acc.cur]; save(); renderMoney(); }
