@@ -1722,6 +1722,7 @@ function guessUnit(t){ t=String(t);
   if(/pâtes|riz|céréales|biscuit|gâteau|farine|sucre|café|chips|paquet/i.test(t)) return 'paquet';
   return 'piece'; }
 const FOOD_CATS=['viande','fruits','pain','laitier','charcut','surgele','sale','sucre','boisson'];
+const guessCat=t=>{ t=String(t).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(); return /liegeois|yaourt|fromage|creme|danette|lait|beurre/.test(t)?'laitier':/compote|biscuit|gateau|chocolat/.test(t)?'sucre':/pain|baguette/.test(t)?'pain':/fruit|pomme|banane|orange/.test(t)?'fruits':'sale'; };
 function toStock(items){ // articles à manger achetés → stock
   let c=0;
   items.filter(x=>FOOD_CATS.includes(x.cat)&&!(x.price<0)).forEach(x=>{
@@ -1895,8 +1896,8 @@ const CHEESE=/fromage(?! blanc)|emmental|comte|camembert|chevre|brie|vache qui r
 const DESSERT_OK=/compote|yaourt|yogourt|fromage blanc|skyr|petit suisse|pomme|poire|banane|orange|clementine|mandarine|kiwi|fraise|framboise|myrtille|raisin|ananas|mangue|peche|abricot|prune|fruit/;
 const DESSERT_TREAT=/liegeois|creme dessert|danette|mousse|flan|gateau|cookie|biscuit|chocolat|glace|tarte|patisserie/;
 /* Fin de repas habituelle (mon petit plaisir du midi, fromage + pain + compote le soir…) */
-const END_DEF={midi:'légumes, dessert plaisir',soir:'soupe, compote, fromage, pain de mie'};
-if(!S.endHabV2){ S.endHabit={...END_DEF}; S.endHabV2=1; try{ localStorage.setItem('routine-tdah', JSON.stringify(S)); }catch(e){} } // mes nouvelles habitudes midi / soir, appliquées une seule fois
+const END_DEF={midi:'légumes, dessert plaisir',soir:'compote, fromage, pain de mie'}; // le soir : soupe en entrée, viande + 30 g de féculent (sauf plat complet), puis ça
+if(!S.endHabV3){ S.endHabit={...(S.endHabit||{}),...END_DEF}; S.endHabV2=1; S.endHabV3=1; try{ localStorage.setItem('routine-tdah', JSON.stringify(S)); }catch(e){} } // mes nouvelles habitudes midi / soir, appliquées une seule fois
 const endHab=slot=>{ if(!S.endHabit) S.endHabit={...END_DEF}; return String(S.endHabit[slot]||'').trim(); };
 function endHabItems(slot){
   const raw=endHab(slot).split(/[,+\n]| et /).map(w=>w.trim()).filter(Boolean), ws=raw.map(w=>noAcc(w)), free=s=>availOf(s)>0, out=[], miss=[];
@@ -1919,7 +1920,10 @@ function mealFromStock(slot){
   const isMeat=x=>has(x,FGN.prot)&&!has(x,/lentille|pois chiche|haricots? rouges?/)&&!isSoup(x);
   // plat
   const isDish=x=>has(x,FGN.prot)&&has(x,FGN.starch)&&has(x,/jambon|poulet|dinde|thon|saumon|lardon|viande|boeuf|crepe|galette|quiche|pizza|lasagne|croque/);
-  let pr=rnd(S.stock.filter(s=>meal(s)&&has(s,FGN.prot)&&(!has(s,CHEESE)||isDish(s))&&!isSoup(s)&&!has(s,DESSERT_OK)));
+  const prPool=S.stock.filter(s=>meal(s)&&has(s,FGN.prot)&&(!has(s,CHEESE)||isDish(s))&&!isSoup(s)&&!has(s,DESSERT_OK));
+  // midi et soir : de la viande (ou un plat à base de viande) en priorité
+  const meatPool=slot!=='matin'?prPool.filter(s=>['viande','charcut'].includes(s.cat)||has(s,/poulet|dinde|boeuf|steak|porc|veau|saucisse|jambon|cordon|escalope|nugget|burger|cuisse|lardon|crepe|galette|quiche/)):[];
+  let pr=rnd(meatPool.length?meatPool:prPool);
   const scOk=s=>meal(s)&&!isSoup(s)&&!has(s,VEGX)&&s!==pr&&!isMeat(s)&&!(habBread&&isBread(s));
   const wh=S.stock.filter(s=>scOk(s)&&has(s,FGN.whole)), st=S.stock.filter(s=>scOk(s)&&(has(s,FGN.starch)||has(s,FGN.whole)));
   // le pain en féculent seulement s'il n'y a ni pâtes, ni riz, ni pommes de terre, ni lentilles…
@@ -1934,11 +1938,11 @@ function mealFromStock(slot){
   let forceSauce=null; { const cu=S.stock.filter(s=>free(s)&&has(s,SAUCE)&&has(s,CURRY)), ch=S.stock.filter(s=>meal(s)&&has(s,/poulet|dinde/)&&!isSoup(s)&&!has(s,/crepe|galette|croque|quiche|pizza|nugget|cordon/)), ri=S.stock.filter(s=>meal(s)&&has(s,/\briz\b/)&&!isSoup(s));
     if(cu.length&&ch.length&&ri.length&&Math.random()<.3){ pr=rnd(ch); sc=rnd(ri); forceSauce=rnd(cu); } }
   // plat déjà complet (crêpe jambon fromage, quiche, pizza…) : il contient son féculent, pas besoin d'en rajouter
-  if(pr&&has(pr,FGN.starch)&&!isLent(pr)&&!has(pr,/pois chiche|haricots? rouges?/)) sc=null;
+  if(pr&&(has(pr,FGN.starch)||has(pr,/cordon|nugget|gratin|burger|poisson pane|panee|croquette|hachis|parmentier|raviol|tortellini/))&&!isLent(pr)&&!has(pr,/pois chiche|haricots? rouges?/)) sc=null;
   // entrée : crudités ou UN potage
   const soups=S.stock.filter(s=>meal(s)&&isSoup(s)&&s!==pr), crus=S.stock.filter(s=>meal(s)&&has(s,ENTREE)&&s!==pr&&!isMeat(s));
   const soupP=slot==='soir'?.65:.1; // la soupe : plutôt le soir
-  const ent=ideaForce&&slot==='soir'?ideaForce:Math.random()<.7?(soups.length&&Math.random()<soupP?rnd(soups):rnd(crus)||(slot==='soir'?rnd(soups):null)):null;
+  const ent=ideaForce&&slot==='soir'?ideaForce:slot==='soir'&&soups.length?rnd(soups):Math.random()<.7?(soups.length&&Math.random()<soupP?rnd(soups):rnd(crus)||(slot==='soir'?rnd(soups):null)):null;
   // légume d'accompagnement (purée butternut, haricots, ratatouille…) : pas de 2e soupe, pas la même chose que l'entrée
   const isVeg=s=>has(s,FGN.veg)||has(s,VEGX);
   let side=rnd(S.stock.filter(s=>meal(s)&&isVeg(s)&&!isSoup(s)&&!has(s,ENTREE)&&s!==pr&&s!==sc&&!isMeat(s)));
@@ -1960,7 +1964,7 @@ function mealFromStock(slot){
   const fin=hab.out.length?null:Math.random()<.85?(Math.random()<.4&&chz.length?rnd(chz):rnd(okD)||(Math.random()<.3?rnd(treat):null)||rnd(chz)):null;
   // le fromage se mange avec un peu de pain (complet de préférence), sauf si le pain est déjà le féculent du plat
   const breads=L(/\bpain|baguette|ficelle/).filter(x=>!isNotMeal(x)&&!has(x,/petits? pains?/)), cheeseBread=fin&&has(fin,CHEESE)&&!(sc&&has(sc,/\bpain|baguette/))?(rnd(breads.filter(x=>has(x,FGN.whole)))||rnd(breads)):null;
-  const courses=[['🥗 Entrée',[ent,salad===ent?sSauce:null]],['🍽️ Plat',[pr,sc,side,sauce,salad===side?sSauce:null]],hab.out.length?['🍮 Fin de repas',hab.out]:[fin&&has(fin,CHEESE)?'🧀 Fromage':'🍏 Dessert',[fin,cheeseBread]]]
+  const courses=[['🥗 Entrée',[ent,salad===ent?sSauce:null]],['🍽️ Plat',[pr,sc,side,...hab.out.filter(isVeg),sauce,salad===side?sSauce:null]],hab.out.filter(x=>!isVeg(x)).length?['🍮 Fin de repas',hab.out.filter(x=>!isVeg(x))]:[fin&&has(fin,CHEESE)?'🧀 Fromage':'🍏 Dessert',[fin,cheeseBread]]]
     .map(([l,a])=>[l,[...new Set(a.filter(Boolean))]]).filter(c=>c[1].length);
   const ids=[...new Set(courses.flatMap(c=>c[1].map(x=>x.id)))];
   if(!pr&&!sc&&!side&&!ent) return null;
@@ -1969,7 +1973,8 @@ function mealFromStock(slot){
     if(x===cheeseBread){ n=Math.round(n/2*100)/100||n; } // un petit morceau de pain avec le fromage
     if(l==='🥗 Entrée'&&side&&!isSoup(x)){ n=Math.round(n/2*100)/100||n; small=true; } // entrée + légume : petite entrée
     // le soir, il y a déjà le pain (de mie) avec le fromage : moins de féculent dans le plat (≈ 60 %)
-    if(x===sc&&slot==='soir'&&(habBread||cheeseBread)&&!isBread(x)) n=Math.round(n*.6*100)/100;
+    if(x===sc&&slot==='soir'&&!isBread(x)){ if(has(x,/pates|riz|semoule|quinoa|boulgour|lentille|pois chiche|nouille|ebly/)) n=Math.round(n*30/50*100)/100; // féculent sec : 30 g
+      else if(habBread||cheeseBread) n=Math.round(n*.6*100)/100; }
     q[x.id]=n; }));
   const word=x=>shortName(x.text);
   return {text:courses.map(([l,a])=>`${l.split(' ')[1]} : ${a.map(word).join(' + ')}`).join(' · '),uses:ids,q,stockOnly:true,
@@ -2156,6 +2161,10 @@ function habitHtml(k){
     <input data-k="text" value="${esc(B.text||'')}" placeholder="${H.ph}" autocomplete="off" style="flex:1 1 100%">
     ${opts.length?`<span class="sub" style="width:100%">Ce qu'il prend dans mon stock (0 = rien) :</span>
     ${opts.map(s=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><input type="text" inputmode="decimal" data-bq="${s.id}" data-bqr="${recoQty(s).n}" value="${(B.uses||[]).includes(s.id)?useQ(B,s.id):0}" style="width:60px;flex:none"> <span>${esc(shortName(s.text))} <span class="sub">(${unitTxt(s.u,s.n)}) · 👉 conseil : <b>${esc(recoQty(s).txt)}</b>${recoQty(s).n!==1||WEIGHT_U.includes(s.u)?` = ${unitTxt(s.u,recoQty(s).n)}`:''}</span></span></label>`).join('')}`:'<p class="sub">Ton stock est vide : ajoute d\'abord tes produits dans « Mon stock ».</p>'}
+    ${(()=>{ const seen=new Set(), pend=S.shop.items.filter(x=>FOOD_CATS.includes(x.cat)&&!(x.price<0)&&!S.stock.some(y=>y.text===x.text)&&!seen.has(x.text)&&seen.add(x.text));
+      return `<span class="sub" style="width:100%;margin-top:6px">➕ Pas encore en stock (de ma liste de courses) : mets une quantité pour l'ajouter, il sera réservé dès que tu l'auras acheté.</span>
+      ${pend.map(x=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><input type="text" inputmode="decimal" data-bqnew="${esc(x.text)}" data-cat="${x.cat}" value="0" style="width:60px;flex:none"> <span>${esc(shortName(x.text))}</span></label>`).join('')}
+      <label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><input type="text" inputmode="decimal" data-bqfreeq="1" value="1" style="width:60px;flex:none"> <input data-bqfree="1" placeholder="Autre produit (ex : liégeois)" autocomplete="off" style="flex:1"></label>`; })()}
     <span class="row" style="justify-content:flex-start;width:100%"><button class="primary">Enregistrer</button><button type="button" class="ghost" data-bfclose="1">Annuler</button></span></form></div>`;
 }
 /* Quantité conseillée pour 1 personne (assiette équilibrée), convertie dans l'unité du stock */
@@ -2456,6 +2465,9 @@ $('#tab-shop').addEventListener('submit',e=>{
     recNew=false; recOpen='c:'+r.id; recPers=r.pers; hlOpen=true; save(); renderShop(); return; }
   if(d.bfform){ e.preventDefault(); const B=habOf(d.bfform); B.text=v('text'); B.uses=[]; B.q={}; B.linked=true;
     f.querySelectorAll('[data-bq]').forEach(i=>{ const n=Math.round(parseFloat(String(i.value).replace(',','.'))*100)/100; if(n>0){ B.uses.push(i.dataset.bq); B.q[i.dataset.bq]=n; } });
+    const addNew=(text,cat,n)=>{ if(!text||!(n>0)) return; let st=S.stock.find(y=>y.text===text); if(!st){ st={id:uid(),text,cat:cat||'sale',n:0,u:guessUnit(text)}; S.stock.push(st); } if(!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=n; } };
+    f.querySelectorAll('[data-bqnew]').forEach(i=>addNew(i.dataset.bqnew,i.dataset.cat,Math.round(parseFloat(String(i.value).replace(',','.'))*100)/100));
+    { const ft=(f.querySelector('[data-bqfree]').value||'').trim(), fq=parseFloat(String(f.querySelector('[data-bqfreeq]').value).replace(',','.'))||1; if(ft) addNew(ft.charAt(0).toUpperCase()+ft.slice(1),guessCat(ft),fq); }
     if(d.bfform!=='matin'&&!B.on&&!B.setup&&(B.text||B.uses.length)){ B.on=true; B.since=todayKey(); }
     B.setup=true; bfOpen=null; save(); renderShop(); return; }
   if(d.stform){ e.preventDefault(); const st=S.stock.find(x=>x.id===d.stform); if(!st) return;
