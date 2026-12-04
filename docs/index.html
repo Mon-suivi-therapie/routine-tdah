@@ -1768,8 +1768,8 @@ function altAlloc(B,m){ const res={}, miss={};
 const habNeed=(k,id)=>{ const B=habOf(k), st=S.stock.find(x=>x.id===id); if(!st||!B.on||!(B.uses||[]).includes(id)) return 0; const m=bfMornings(k);
   return altIds(B).includes(id)?(altAlloc(B,m).res[id]||0)*takeOf(st,B,id):takeOf(st,B,id)*m; };
 const keyIso=key=>addDays(S.shop.week||mondayOf(new Date()),+String(key).split('-')[0]);
-// soupe : 3 soirs d'affilée, en commençant un dimanche (dim-lun-mar, mer-jeu-ven, sam-dim-lun…)
-const SOUP_D0=Math.floor(new Date('2026-11-29T12:00:00')/864e5);
+// soupe : 3 soirs d'affilée, à partir du lundi 7 décembre (lun-mar-mer, jeu-ven-sam, dim-lun-mar…)
+const SOUP_D0=Math.floor(new Date('2026-12-07T12:00:00')/864e5);
 const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[]; let uses=[...(B.uses||[])];
   Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
     uses=uses.filter(id=>!A.includes(id)||id===pick); picks.push([gn,pick]); });
@@ -1781,6 +1781,7 @@ const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[]; let 
 const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)||WEIGHT_U.includes(s.u)?recoQty(s).n||1:0); // sans quantité écrite : la portion conseillée (1 bol de soupe = 0,3 brique)
 // quantité écrite dans un repas qui ne va pas avec l'unité du stock (ex. « 1 » sachet devenu 1 kg) → conseil de l'unité actuelle
 function qFits(st,q){ const r=recoQty(st).n; if(!(q>0)||!r) return true;
+  if(isSoup(st)&&!WEIGHT_U.includes(st.u)) return q<=r*1.5; // pas une brique entière par soir
   if(PORTION_FIX.test(NT(st))&&!WEIGHT_U.includes(st.u)&&!['paquet','boite','sachet','barquette'].includes(st.u)) return q===r; // crêpes 3, friands 2…
   if(!WEIGHT_U.includes(st.u)) return true; return q<=r*2&&q>=r/2; }
 const PORTION_FIX=/crepe|friand/;
@@ -2050,12 +2051,35 @@ function carrySoup(wk,key,force){
   for(let k=1;k<=2;k++){
     const dt=new Date(addDays(wk,+i+k)+'T12:00:00'), w2=mondayOf(dt), k2=((dt.getDay()+6)%7)+'-soir', W2=S.meals[w2]||(S.meals[w2]={}), t=W2[k2];
     if(t&&(t.eaten||SOUP.test(noAcc(t.text||''))||(soup&&(t.uses||[]).includes(soup.id))||noAcc(t.text||'').includes(noAcc(name)))) continue;
-    const q=soup?{[soup.id]:(sl.q&&+sl.q[soup.id])||recoQty(soup).n}:{};
-    if(!t) W2[k2]={text:'Entrée : '+name,uses:soup?[soup.id]:[],q,eaten:false,carry:true};
-    else { t.text='Entrée : '+name+' · '+(t.text||''); t.uses=[...(t.uses||[]),...(soup?[soup.id]:[])]; t.q={...(t.q||{}),...q}; t.carry=true; }
+    const q=soup?{[soup.id]:recoQty(soup).n}:{};
+    if(!t&&habOf('soir').on) W2[k2]={...soupInto(bfSlot('soir',dt.toLocaleDateString('sv')),soup,name),carry:true,carryName:name,carryV:2};
+    else if(!t) W2[k2]={text:'Entrée : '+name,uses:soup?[soup.id]:[],q,eaten:false,carry:true,carryName:name,carryV:2};
+    else { Object.assign(t,soupInto(t,soup,name)); t.carry=true; t.carryName=name; t.carryV=2; }
     n++; }
   return n;
 }
+// met CETTE soupe dans un repas du soir : enlève l'autre soupe, garde tout le reste (viande, compote, fromage…)
+function soupInto(sl,soup,name){ const uses=(sl.uses||[]).filter(id=>{ const st=S.stock.find(x=>x.id===id); return !(st&&isSoup(st)); }), q={...(sl.q||{})};
+  if(soup){ uses.push(soup.id); q[soup.id]=recoQty(soup).n; }
+  let text=String(sl.text||'');
+  if(/soupe\s*\([^)]*\)/i.test(text)) text=text.replace(/soupe\s*\([^)]*\)/i,`Soupe (${name})`);
+  else if(/^\s*entrée\s*:[^·+]*/i.test(text)) text=text.replace(/^\s*entrée\s*:[^·+]*/i,`Entrée : ${name} `).trim();
+  else if(/soupe/i.test(text)) text=text.replace(/soupe/i,`Soupe (${name})`);
+  else text=`Entrée : ${name}`+(text?' · '+text:'');
+  return {text,uses,q,eaten:false}; }
+// les soirs déjà remplis par l'ancienne version : « Entrée : soupe » seule ou avec une autre soupe → dîner habituel + la bonne soupe
+function repairCarried(){ const today=todayKey(); let ch=0;
+  Object.entries(S.meals).forEach(([wk,W])=>Object.entries(W).forEach(([key,sl])=>{ if(!sl||!sl.carry||sl.eaten||sl.carryV===2||!/-soir$/.test(key)) return;
+    const iso=addDays(wk,+key.split('-')[0]); if(iso<today) return;
+    const m=String(sl.text||'').match(/^\s*entrée\s*:\s*([^·+]+)/i), name=(sl.carryName||(m&&m[1])||'').trim(); if(!name) return;
+    const soup=S.stock.find(x=>isSoup(x)&&noAcc(shortName(x.text)).toLowerCase()===noAcc(name).toLowerCase())||S.stock.find(x=>isSoup(x)&&(sl.uses||[]).includes(x.id)&&noAcc(x.text).toLowerCase().includes(noAcc(name).toLowerCase().split(' ').pop()));
+    const onlySoup=(sl.uses||[]).every(id=>{ const st=S.stock.find(x=>x.id===id); return !st||isSoup(st); })&&!/·/.test(sl.text||'');
+    const H=habOf('soir'), fromHab=(sl.uses||[]).every(id=>{ const st=S.stock.find(x=>x.id===id); return !st||isSoup(st)||(H.uses||[]).includes(id); });
+    if((onlySoup||fromHab)&&H.on&&!sl.manual){ delete W[key]; ch++; return; } // le dîner habituel reprend : blocs de 3 soirs à partir du lundi
+    const base=sl;
+    W[key]={...soupInto(base,soup,soup?shortName(soup.text):name),carry:true,carryName:soup?shortName(soup.text):name,carryV:2}; ch++; }));
+  return ch; }
+function markManual(wk,key){ const i=+String(key).split('-')[0]; for(let k=1;k<=2;k++){ const dt=new Date(addDays(wk,i+k)+'T12:00:00'), t=(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-soir']; if(t&&t.carry){ t.manual=true; t.carryV=2; } } }
 let ideaForce=null; // la soupe déjà prévue ce soir-là reste l'entrée des idées
 /* 💡 : plusieurs idées différentes, je choisis */
 let ideaPick=null; // {wk,key,list}
@@ -2132,7 +2156,7 @@ function healthHtml(W){
     <div class="row" style="justify-content:flex-start;margin-top:8px"><button class="ghost" data-hlon="1">⏸️ Masquer</button></div></div>`;
 }
 $('#tab-shop').addEventListener('toggle',e=>{ if(e.target.dataset&&e.target.dataset.hldet) hlOpen=e.target.open; },true);
-const qtyLabel=(s,n)=>!n?'(quantité ?)':['portion','piece'].includes(s.u)?`${numTxt(n)} ×`:unitTxt(s.u,n);
+const qtyLabel=(s,n)=>!n?'(quantité ?)':isSoup(s)&&n<1&&!WEIGHT_U.includes(s.u)?(Math.abs(n-0.3)<0.06?'1 bol de':numTxt(n)+' ×'):['portion','piece'].includes(s.u)?`${numTxt(n)} ×`:unitTxt(s.u,n);
 /* Jours passés : les repas prévus sont comptés comme mangés et retirés du stock (une seule fois).
    Le petit-déj habituel aussi, mais seulement à partir du jour où cette règle existe (S.breakfast.since). */
 function eatPast(){
@@ -2145,6 +2169,7 @@ function eatPast(){
 }
 let showPast=false;
 function carryAllSoups(){
+  if(habOf('soir').on) return; // dîner habituel : la soupe tourne déjà par blocs de 3 soirs
   const from=addDays(todayKey(),-2); let n=0;
   Object.entries(S.meals).forEach(([wk,W])=>Object.entries(W).forEach(([key,sl])=>{
     if(!/-soir$/.test(key)||!sl||sl.carry||sl.carried) return; if(addDays(wk,+key.split('-')[0])<from) return;
@@ -2154,6 +2179,7 @@ function carryAllSoups(){
 }
 function mealsHtml(){
   eatPast(); carryAllSoups();
+  if(!mealsHtml.fixed){ mealsHtml.fixed=1; let ch=repairCarried(); S.stock.forEach(st=>ch+=fixMealQ(st)); if(ch) save(); }
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
   const pastN=[...Array(7)].filter((_,i)=>addDays(wk,i)<today).length;
   const toCheck=Object.entries(W).filter(([key,sl])=>sl&&!sl.eaten&&(sl.uses||[]).length&&addDays(wk,+key.split('-')[0])<today).length;
@@ -2267,6 +2293,7 @@ function recoQty(s){
   if(u==='g') n=g||100; else if(u==='kg') n=(g||100)/1000; else if(u==='mL') n=g||200; else if(u==='cL') n=(g||200)/10; else if(u==='L') n=(g||200)/1000;
   else if(['paquet','boite','sachet','bouteille','brique','barquette','pot'].includes(u)&&g&&cnt===1){ const P=pkgGrams(s.text)||defPkg(t,u); n=P?Math.max(0.05,Math.round(g/P*100)/100):1; }
   else n=cnt;
+  if(SOUP.test(t)&&['piece','portion','brique','bouteille','pot'].includes(u)&&!/mini|bol|individuel|mug|cup|verrine/.test(t)) n=Math.min(n,0.3); // 1 bol ≈ 0,3 d'une brique de 1 L
   if(/beurre(?! blanc)/.test(t)&&!WEIGHT_U.includes(u)&&n>=1) n=0.04; // une plaquette de 250 g : 10 g = 0,04
   return {n:Math.round(n*100)/100,txt};
 }
@@ -2452,7 +2479,7 @@ Pense à mettre le prix avec ✏️.`:'Tout est déjà dans ta liste. 🙂'); re
   if(d.imore&&ideaPick){ const sl0=ideaPick.key.split('-')[1], old=new Set(ideaPick.list.map(x=>[...(x.uses||[])].sort().join(',')||x.text));
     const fresh=ideaList(sl0,12,ideaPick.key).filter(x=>!old.has([...(x.uses||[])].sort().join(',')||x.text)); ideaPick.list=(fresh.length?fresh:ideaList(sl0,4,ideaPick.key)).slice(0,4); renderShop(); return; }
   if(d.iclose){ ideaPick=null; renderShop(); return; }
-  if(d.soup3){ const n=carrySoup(S.shop.week,d.soup3,true); save(); mealOpen=null; renderShop();
+  if(d.soup3){ const n=carrySoup(S.shop.week,d.soup3,true); markManual(S.shop.week,d.soup3); save(); mealOpen=null; renderShop();
     alert(n?`🥣 Ajoutée en entrée ${n===2?'les 2 soirs suivants':'1 soir de plus'} (touche ▶ si c'est la semaine d'après).`:'Les 2 soirs suivants ont déjà cette soupe (ou sont déjà mangés).'); return; }
   if(d.endbuy){ const m=endHabItems(d.endbuy).miss; const cat=w=>/fromage|yaourt|liegeois|creme/.test(noAcc(w))?'laitier':/compote/.test(noAcc(w))?'sucre':/pain/.test(noAcc(w))?'pain':'sale';
     m.filter(w=>!S.shop.items.some(i=>i.m===S.shop.cur&&!i.done&&noAcc(i.text)===noAcc(w))).forEach(w=>S.shop.items.push({id:uid(),cat:cat(w),text:w.charAt(0).toUpperCase()+w.slice(1),qty:1,price:0,done:false,m:S.shop.cur,store:SHOP_DEF_STORE}));
