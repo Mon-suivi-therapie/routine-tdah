@@ -1773,19 +1773,25 @@ const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B); let uses=[...(
     uses=uses.filter(id=>!A.includes(id)||id===pick); });
   return {text:B.text,uses,q:{...(B.q||{})},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
-const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)?1:0);
+const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)?1:WEIGHT_U.includes(s.u)?recoQty(s).n:0);
 // quantité écrite dans un repas qui ne va pas avec l'unité du stock (ex. « 1 » sachet devenu 1 kg) → conseil de l'unité actuelle
-function qFits(st,q){ const r=recoQty(st).n; if(!WEIGHT_U.includes(st.u)||!(q>0)||!r) return true; return q<=r*3; }
+function qFits(st,q){ const r=recoQty(st).n; if(!(q>0)||!r) return true;
+  if(PORTION_FIX.test(NT(st))&&!WEIGHT_U.includes(st.u)&&!['paquet','boite','sachet','barquette'].includes(st.u)) return q===r; // crêpes 3, friands 2…
+  if(!WEIGHT_U.includes(st.u)) return true; return q<=r*2&&q>=r/2; }
+const PORTION_FIX=/crepe|friand/;
 function fixMealQ(st,force){ let ch=0; const fix=sl=>{ if(!sl||sl.eaten||!(sl.uses||[]).includes(st.id)) return; sl.q=sl.q||{};
     if(force||(sl.q[st.id]&&!qFits(st,+sl.q[st.id]))){ sl.q[st.id]=recoQty(st).n; ch++; } };
   Object.values(S.meals).forEach(w=>Object.values(w).forEach(fix)); ['matin','midi','soir'].forEach(k=>fix(habOf(k))); return ch; }
 /* Petit-déj : on garde le stock réservé jusqu'à S.breakfast.until (sinon 7 jours) */
 function bfDays(k='matin'){ const B=habOf(k), t=todayKey(); if(B.until&&B.until>=t) return Math.round((new Date(B.until+'T12:00:00')-new Date(t+'T12:00:00'))/864e5)+1; return 7; }
 function bfMornings(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++){ const dt=new Date(addDays(todayKey(),i)+'T12:00:00'); if(!(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-'+k]) n++; } return n; }
-function plannedOf(id){ const st=S.stock.find(x=>x.id===id); if(!st) return 0; let n=0;
-  Object.values(S.meals).forEach(w=>Object.values(w).forEach(sl=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)) n+=takeOf(st,sl,id); }));
-  ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(B&&B.on&&(B.uses||[]).includes(id)){ if(altIds(B).includes(id)) n+=(altAlloc(B,bfMornings(k)).res[id]||0)*takeOf(st,B,id); else n+=takeOf(st,B,id)*bfMornings(k); } });
-  return n; }
+function plannedOf(id){ return plannedInfo(id).n; }
+function plannedInfo(id){ const st=S.stock.find(x=>x.id===id); if(!st) return {n:0,c:0,per:[]}; let n=0, c=0; const per=[];
+  const addP=(q,k)=>{ if(!(k>0)) return; n+=q*k; c+=k; per.push(q); };
+  const today=todayKey();
+  Object.entries(S.meals).forEach(([wk,w])=>Object.entries(w).forEach(([key,sl])=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)&&addDays(wk,+key.split('-')[0])>=today) addP(takeOf(st,sl,id),1); }));
+  ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(B&&B.on&&(B.uses||[]).includes(id)){ if(altIds(B).includes(id)) addP(takeOf(st,B,id),altAlloc(B,bfMornings(k)).res[id]||0); else addP(takeOf(st,B,id),bfMornings(k)); } });
+  return {n:Math.round(n*1000)/1000,c,per}; }
 const availOf=s=>s.n-plannedOf(s.id);
 const mondayOf=d=>{ const x=new Date(d); x.setHours(12,0,0,0); x.setDate(x.getDate()-((x.getDay()+6)%7)); return x.toLocaleDateString('sv'); };
 const addDays=(iso,n)=>{ const d=new Date(iso+'T12:00:00'); d.setDate(d.getDate()+n); return d.toLocaleDateString('sv'); };
@@ -2128,11 +2134,8 @@ function eatPast(){
   const today=todayKey(); let ch=false;
   ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(B.on&&!B.since){ B.since=today; ch=true; } });
   const take=sl=>{ (sl.uses||[]).forEach(id=>{ const st=S.stock.find(x=>x.id===id); if(st) st.n=Math.max(0,Math.round((st.n-takeOf(st,sl,id))*100)/100); }); sl.eaten=true; sl.auto=true; ch=true; };
-  Object.entries(S.meals).forEach(([wk,W])=>Object.entries(W).forEach(([key,sl])=>{ const iso=addDays(wk,+key.split('-')[0]);
-    if(iso<today&&!sl.eaten&&!sl.auto&&(sl.uses||[]).length) take(sl); }));
-  ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(B.on&&B.since&&(B.uses||[]).length) for(let d=B.since; d<today; d=addDays(d,1)){
-    const dt=new Date(d+'T12:00:00'), wk=mondayOf(dt), key=((dt.getDay()+6)%7)+'-'+k, W=S.meals[wk]||(S.meals[wk]={});
-    if(!W[key]){ W[key]=bfSlot(k,d); take(W[key]); } } });
+  // Le stock ne bouge que quand je valide un repas (✓). Rien n'est retiré tout seul pour les jours passés.
+  if(!S.mealManual){ S.mealManual=today; ch=true; } void take;
   if(ch) save();
 }
 let showPast=false;
@@ -2148,6 +2151,7 @@ function mealsHtml(){
   eatPast(); carryAllSoups();
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
   const pastN=[...Array(7)].filter((_,i)=>addDays(wk,i)<today).length;
+  const toCheck=Object.entries(W).filter(([key,sl])=>sl&&!sl.eaten&&(sl.uses||[]).length&&addDays(wk,+key.split('-')[0])<today).length;
   const days=[...Array(7)].map((_,i)=>{ const iso=addDays(wk,i), d=new Date(iso+'T12:00:00');
     if(iso<today&&!showPast) return '';
     return `<div class="card mealday ${iso<today?'pastday':''} ${iso===today?'today':''}"><h2>${d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'short'})}${iso===today?' <span class="chip nowchip">aujourd\'hui</span>':''}</h2>
@@ -2156,13 +2160,13 @@ function mealsHtml(){
         const chips=used.map(s=>`<span class="chip">🥫 ${esc(qtyLabel(s,takeOf(s,sl,s.id)))} ${esc(shortName(s.text))}</span>`).join(' ');
         return `<div class="meal ${sl.eaten?'eaten':''}"><span class="mlabel">${l}</span>
           <span class="mtext">${has?`${esc(sl.text||'')}${chips?`<span class="chips" style="margin:4px 0 0">${chips}</span>`:''}${S.health.on?balanceHtml(sl,k,key):''}`:'<span class="sub">—</span>'}</span>
-          <span class="mbtn">${has?`<button class="ghost" data-meaten="${key}" title="${sl.eaten?(sl.auto?'Retiré du stock tout seul (jour passé). Touche si tu ne l\'as pas mangé : remet le stock':'Pas encore mangé : remet le stock'):'Mangé : retire du stock'}">${sl.eaten?'↺':'✓'}</button>`:''}${sl.eaten?'':`<button class="ghost ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?'on':''}" data-midea="${key}" title="Des idées avec mon stock : je choisis">💡</button>`}
+          <span class="mbtn">${has?`<button class="ghost" data-meaten="${key}" title="${sl.eaten?(sl.auto?'Retiré du stock tout seul (jour passé). Touche si tu ne l\'as pas mangé : remet le stock':'Pas encore mangé : remet le stock'):'Mangé : je valide, ça retire du stock'}">${sl.eaten?'↺':'✓'}</button>`:''}${sl.eaten?'':`<button class="ghost ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?'on':''}" data-midea="${key}" title="Des idées avec mon stock : je choisis">💡</button>`}
           ${(()=>{ const rf=has&&recipeRefFor(sl.text); return rf?`<button class="ghost" data-recopen="${rf}|${wk}|${key}" title="Voir la recette">📖</button>`:''; })()}
           <button class="ghost" data-medit="${key}" aria-label="Modifier ce repas">✏️</button></span>
           ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?ideaPickHtml(k):''}${open?mealForm(key,sl,!!W[key]&&habOf(k).on):''}${recOpen&&recOpen.endsWith('|'+wk+'|'+key)?recipeHtml(recOpen.split('|')[0]):''}</div>`; }).join('')}</div>`; }).join('');
   return `<div class="card"><div class="row monthnav" style="margin:0"><button class="ghost" data-mwk="-7" aria-label="Semaine précédente">◀</button><b>🍽️ Semaine du ${new Date(wk+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}</b><button class="ghost" data-mwk="7" aria-label="Semaine suivante">▶</button></div>
     <p class="sub">Prévois tes repas avec ce que tu as déjà. 💡 propose une idée avec ton stock, ✓ quand c'est mangé (ça retire du stock).</p></div>
-    ${healthHtml(W)}${habitHtml('matin')}${habitHtml('midi')}${habitHtml('soir')}${pastN?`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><button class="ghost" data-showpast="1">${showPast?'🙈 Cacher':'👁 Voir'} les jours passés (${pastN})</button><span class="sub">Les repas des jours passés sont retirés du stock tout seuls.</span></div>`:''}${days}${stockHtml()}`;
+    ${healthHtml(W)}${habitHtml('matin')}${habitHtml('midi')}${habitHtml('soir')}${pastN?`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><button class="ghost" data-showpast="1">${showPast?'🙈 Cacher':'👁 Voir'} les jours passés (${pastN})</button><span class="sub">${toCheck?`⚠️ <b>${toCheck} repas pas encore validé${toCheck>1?'s':''}</b> : touche ✓ si tu l’as mangé, ça retire du stock.`:'Le stock ne baisse que quand tu valides un repas avec ✓.'}</span></div>`:''}${days}${stockHtml()}`;
 }
 function bfReserveHtml(used,k){
   const B=habOf(k), H=HABS[k], m=bfMornings(k), dl=B.until&&B.until>=todayKey();
@@ -2226,7 +2230,8 @@ function defPkg(t,u){
 }
 function recoQty(s){
   const t=noAcc(s.text), u=s.u; let g=0, cnt=1, txt='';
-  if(/crepe|galette|croque/.test(t)&&/jambon|fromage|poulet|oeuf|dinde|thon|saumon|champignon/.test(t)){ const cr=/crepe/.test(t); cnt=cr&&!['paquet','boite','sachet','barquette'].includes(u)?2:1; g=cr?160:120; txt=cr?'2 à 3 petites crêpes':/croque/.test(t)?'1 croque':'1 galette'; }
+  if(/crepe|galette|croque/.test(t)&&/jambon|fromage|poulet|oeuf|dinde|thon|saumon|champignon/.test(t)){ const cr=/crepe/.test(t); cnt=cr&&!['paquet','boite','sachet','barquette'].includes(u)?3:1; g=cr?180:120; txt=cr?'3 petites crêpes':/croque/.test(t)?'1 croque':'1 galette'; }
+  else if(/friand/.test(t)){ cnt=['paquet','boite','sachet','barquette'].includes(u)?1:2; g=200; txt='2 friands'; }
   else if(/quiche|pizza|lasagne|tarte salee|feuillete/.test(t)){ cnt=1; g=150; txt='1 part (≈ 150 g, poids de l’emballage)'; }
   else if(/oeuf|œuf/.test(t)){ cnt=2; txt='2 œufs'; }
   else if(/nugget/.test(t)){ cnt=5; g=100; txt='5 nuggets (≈ 100 g surgelés)'; }
@@ -2250,7 +2255,7 @@ function recoQty(s){
   else if(/puree/.test(t)){ g=150; txt=/surgel/.test(t)||s.cat==='surgele'?'≈ 150 g surgelée, avant cuisson (¼ assiette)':'≈ 150 g (¼ assiette)'; }
   else if(/pates|riz|semoule|quinoa|boulgour|lentille|pois chiche|nouille|ebly|(^|[^a-z])ble([^a-z]|$)/.test(t)){ g=50; txt='≈ 50 g cru (¼ assiette)'; }
   else if(FGN.prot.test(t)){ g=120; txt='≈ 120 g cru'; }
-  else if(FGN.veg.test(t)){ g=200; txt=/surgel|poelee/.test(t)||s.cat==='surgele'?'≈ 200 g surgelés, avant cuisson (½ assiette)':'≈ 200 g cru (½ assiette)'; }
+  else if(FGN.veg.test(t)){ g=200; txt=/surgel|poelee/.test(t)||s.cat==='surgele'?'150 à 200 g surgelés, avant cuisson (½ assiette)':'150 à 200 g cru (½ assiette)'; }
   else if(FGN.fruit.test(t)){ txt='1 fruit'; }
   else txt='1 portion';
   let n;
@@ -2308,7 +2313,7 @@ function stockHtml(){
   if(!S.stock.some(x=>x.id===stEdit)) stEdit=null;
   const sq=stNorm(stQuery);
   const row=s=>{ const p=plannedOf(s.id), a=s.n-p;
-    return `<div data-strow="${esc(stNorm(s.text))}" ${stMatch(s,sq)?'':'hidden'}><div class="step shoprow"><span class="t" style="flex:1 1 160px;min-width:0">${esc(s.text)}<br><span class="sub">${s.n<=0?'<b>épuisé</b>':`<b>${unitTxt(s.u,s.n)}</b> à la maison`}${p?` · repas prévus : ${unitTxt(s.u,p)}`:''}${a<0?` · <b class="negtxt">⚠️ il en manque ${unitTxt(s.u,-a)}</b>`:p&&a>0?` · reste libre : ${unitTxt(s.u,a)}`:''}</span></span>
+    return `<div data-strow="${esc(stNorm(s.text))}" ${stMatch(s,sq)?'':'hidden'}><div class="step shoprow"><span class="t" style="flex:1 1 160px;min-width:0">${esc(s.text)}<br><span class="sub">${s.n<=0?'<b>épuisé</b>':`<b>${unitTxt(s.u,s.n)}</b> à la maison`}${p?` · repas prévus : ${unitTxt(s.u,p)}${(()=>{ const I=plannedInfo(s.id); if(I.c<2) return ''; const same=I.per.every(x=>x===I.per[0]); return ` (${I.c} repas${same?' × '+(s.u==='kg'&&I.per[0]<1?Math.round(I.per[0]*1000)+' g':s.u==='L'&&I.per[0]<1?Math.round(I.per[0]*1000)+' mL':unitTxt(s.u,I.per[0])):''})`; })()}`:''}${a<0?` · <b class="negtxt">⚠️ il en manque ${unitTxt(s.u,-a)}</b>`:p&&a>0?` · reste libre : ${unitTxt(s.u,a)}`:''}</span></span>
       <span class="ctl"><span class="qty"><button class="ghost" data-stq="-1" data-id="${s.id}" aria-label="Un de moins">−</button><button class="ghost" data-stset="${s.id}" title="Écrire la quantité" style="font-weight:800;min-width:34px">${numTxt(s.n)}</button><button class="ghost" data-stq="1" data-id="${s.id}" aria-label="Un de plus">+</button></span>
       <button class="ghost" data-stedit="${s.id}" aria-label="Modifier" title="Modifier le nom, le rayon, la quantité ou l'unité">✏️</button>
       <button class="ghost" data-stbuy="${s.id}" title="Ajouter à ma liste de courses">🛒</button><button class="ghost" data-stdel="${s.id}" aria-label="Supprimer">✕</button></span></div>${stEdit===s.id?stockForm(s):''}</div>`; };
