@@ -1794,9 +1794,9 @@ const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)||WEIGHT_U.includes(s.u)?r
 // quantité écrite dans un repas qui ne va pas avec l'unité du stock (ex. « 1 » sachet devenu 1 kg) → conseil de l'unité actuelle
 function qFits(st,q){ const r=recoQty(st).n; if(!(q>0)||!r) return true;
   if(isSoup(st)&&!WEIGHT_U.includes(st.u)) return q<=r*1.5; // pas une brique entière par soir
-  if(PORTION_FIX.test(NT(st))&&!WEIGHT_U.includes(st.u)&&!['paquet','boite','sachet','barquette'].includes(st.u)) return q===r; // crêpes 3, friands 2…
+  if(PORTION_FIX.test(NT(st))&&!WEIGHT_U.includes(st.u)) return ['paquet','boite','sachet','barquette'].includes(st.u)?q<=r*2&&q>=r/2:q===r; // crêpes 3, friands 2, nuggets 5…
   if(!WEIGHT_U.includes(st.u)) return true; return q<=r*2&&q>=r/2; }
-const PORTION_FIX=/crepe|friand/;
+const PORTION_FIX=/crepe|friand|nugget/;
 function fixMealQ(st,force){ let ch=0; const fix=sl=>{ if(!sl||sl.eaten||!(sl.uses||[]).includes(st.id)) return; sl.q=sl.q||{};
     if(force||(sl.q[st.id]&&!qFits(st,+sl.q[st.id]))){ sl.q[st.id]=recoQty(st).n; ch++; } };
   Object.values(S.meals).forEach(w=>Object.values(w).forEach(fix)); ['matin','midi','soir'].forEach(k=>fix(habOf(k))); return ch; }
@@ -2263,6 +2263,7 @@ function pkgGrams(t){ const m=String(t).match(/(\d+(?:[.,]\d+)?)\s*(kg|g)\b/i); 
 /* Poids habituel d'un paquet quand il n'est pas écrit (g ou mL) */
 function defPkg(t,u){
   if(SOUP.test(t)) return 1000;
+  if(/nugget/.test(t)) return 400;
   if(/pate|spaghetti|tagliatelle|penne|macaroni|coquillette|riz|semoule|quinoa|boulgour|lentille|pois chiche|haricot sec|ebly|(^|[^a-z])ble([^a-z]|$)/.test(t)) return u==='boite'&&/lentille|pois chiche|haricot/.test(t)?265:500;
   if(/puree|surgele|poelee|ratatouille|legume/.test(t)) return u==='boite'?400:1000;
   if(/sauce|coulis|ketchup|mayo|moutarde|vinaigrette/.test(t)) return 400;
@@ -2283,7 +2284,7 @@ function recoQty(s){
   else if(/friand/.test(t)){ cnt=['paquet','boite','sachet','barquette'].includes(u)?1:2; g=200; txt='2 friands'; }
   else if(/quiche|pizza|lasagne|tarte salee|feuillete/.test(t)){ cnt=1; g=150; txt='1 part (≈ 150 g, poids de l’emballage)'; }
   else if(/oeuf|œuf/.test(t)){ cnt=2; txt='2 œufs'; }
-  else if(/nugget/.test(t)){ cnt=5; g=100; txt='5 nuggets (≈ 100 g surgelés)'; }
+  else if(/nugget/.test(t)){ cnt=['paquet','boite','sachet','barquette'].includes(u)?1:5; g=100; txt='5 nuggets (≈ 100 g surgelés)'; }
   else if(/toulouse|morteau|montbeliard|diots?\b/.test(t)){ cnt=1; g=120; txt='1 saucisse (≈ 120 g cru)'; }
   else if(/saucisse|knacki|chipolata|merguez/.test(t)){ cnt=2; g=100; txt='2 saucisses'; }
   else if(/burger|steak|cordon|filet|escalope|pave|cuisse|poisson pane/.test(t)){ cnt=1; g=120; txt='1 pièce (≈ 120 g cru)'; }
