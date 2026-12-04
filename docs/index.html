@@ -1770,12 +1770,15 @@ const habNeed=(k,id)=>{ const B=habOf(k), st=S.stock.find(x=>x.id===id); if(!st|
 const keyIso=key=>addDays(S.shop.week||mondayOf(new Date()),+String(key).split('-')[0]);
 // soupe : 3 soirs d'affilée, en commençant un dimanche (dim-lun-mar, mer-jeu-ven, sam-dim-lun…)
 const SOUP_D0=Math.floor(new Date('2026-11-29T12:00:00')/864e5);
-const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B); let uses=[...(B.uses||[])];
+const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[]; let uses=[...(B.uses||[])];
   Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
-    uses=uses.filter(id=>!A.includes(id)||id===pick); });
-  return {text:B.text,uses,q:{...(B.q||{})},eaten:false}; };
+    uses=uses.filter(id=>!A.includes(id)||id===pick); picks.push([gn,pick]); });
+  // le nom du produit du jour dans le texte : « Soupe (Velouté poireaux) + viande (Cordon bleu)… »
+  let text=B.text||''; picks.forEach(([gn,id])=>{ const st=S.stock.find(x=>x.id===id), re={soupe:/soupe/i,viande:/viande/i,feculent:/féculent/i,legume:/légumes?/i}[gn];
+    if(st&&re&&re.test(text)) text=text.replace(re,m=>`${m} (${shortName(st.text)})`); });
+  return {text,uses,q:{...(B.q||{})},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
-const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)?1:WEIGHT_U.includes(s.u)?recoQty(s).n:0);
+const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)||WEIGHT_U.includes(s.u)?recoQty(s).n||1:0); // sans quantité écrite : la portion conseillée (1 bol de soupe = 0,3 brique)
 // quantité écrite dans un repas qui ne va pas avec l'unité du stock (ex. « 1 » sachet devenu 1 kg) → conseil de l'unité actuelle
 function qFits(st,q){ const r=recoQty(st).n; if(!(q>0)||!r) return true;
   if(PORTION_FIX.test(NT(st))&&!WEIGHT_U.includes(st.u)&&!['paquet','boite','sachet','barquette'].includes(st.u)) return q===r; // crêpes 3, friands 2…
