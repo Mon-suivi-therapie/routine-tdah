@@ -1751,9 +1751,10 @@ function bfLink(){ const B=S.breakfast; if(B.linked||!S.stock.length) return;
 /* Produits « à tour de rôle » (une soupe reste 3 soirs d'affilée) : plusieurs soupes, viandes, féculents ou légumes se partagent les repas (1 seul par repas et par groupe) */
 const GRP_LBL={soupe:'soupe',viande:'viande',feculent:'féculent',legume:'légume',choix:'au choix'};
 const autoGrp=st=>{ const t=NT(st); if(isSoup(st)) return 'soupe'; if(/\bpain|baguette|biscotte|brioche/.test(t)||/fromage|compote|yaourt|dessert|liegeois|creme|mousse|flan/.test(t)) return '';
+  if(/friand/.test(t)) return 'viande';
   if(['viande','charcut'].includes(st.cat)||/poulet|dinde|boeuf|steak|porc|veau|saucisse|jambon|cordon|escalope|nugget|burger|cuisse|lardon|poisson|saumon|thon/.test(t)) return 'viande';
   if(FGN.starch.test(t)&&!/crepe|quiche|pizza|lasagne|croque|galette|tarte/.test(t)) return 'feculent';
-  if(FGN.veg.test(t)||VEGX.test(t)) return 'legume'; return ''; };
+  if(FGN.veg.test(t)||VEGX.test(t)||/macedoine|jardiniere|petits? pois/.test(t)) return 'legume'; return ''; };
 const grpOf=(B,id)=>{ const st=S.stock.find(x=>x.id===id); if(!st) return ''; if(B.altg&&id in B.altg) return B.altg[id];
   return B===S.breakfast?'':autoGrp(st); };
 const altGroups=B=>{ const g={}; (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n) (g[n]=g[n]||[]).push(id); }); Object.keys(g).forEach(n=>{ if(g[n].length<2) delete g[n]; }); return g; };
@@ -1768,15 +1769,26 @@ function altAlloc(B,m){ const res={}, miss={};
 const habNeed=(k,id)=>{ const B=habOf(k), st=S.stock.find(x=>x.id===id); if(!st||!B.on||!(B.uses||[]).includes(id)) return 0; const m=bfMornings(k);
   return altIds(B).includes(id)?(altAlloc(B,m).res[id]||0)*takeOf(st,B,id):takeOf(st,B,id)*m; };
 const keyIso=key=>addDays(S.shop.week||mondayOf(new Date()),+String(key).split('-')[0]);
+// jour des courses (lundi après-midi) : à partir de ce jour-là, les produits pas encore en stock peuvent être prévus
+const shopDayFrom=()=>{ const t=todayKey(), wd=(new Date(t+'T12:00:00').getDay()+6)%7, sd=S.shopDay??0; return addDays(t,(sd-wd+7)%7); };
 // soupe : 3 soirs d'affilée, à partir du lundi 7 décembre (lun-mar-mer, jeu-ven-sam, dim-lun-mar…)
 const SOUP_D0=Math.floor(new Date('2026-12-07T12:00:00')/864e5);
-const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[]; let uses=[...(B.uses||[])];
-  Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
+// crudités (salade, tomates, concombre) : un seul tour « crudités », seules ou ensemble selon les jours
+const CRU=/(^|[^a-z])(salade(?! de (fruit|pate|riz))|laitue|batavia|iceberg|mache|roquette)|tomate(?!.*(sauce|coulis|concentre|seche))|concombre/;
+const isCru=st=>!!st&&CRU.test(NT(st))&&!isSoup(st);
+const CRU_Q=(st,n)=>{ const t=NT(st); return /tomate/.test(t)?(n>1?1:2):/concombre/.test(t)?(n>1?0.25:0.5):(n>1?0.2:0.33); };
+const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[], qx={}; let uses=[...(B.uses||[])];
+  Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, buy=(iso||todayKey())>=shopDayFrom(), pool=A.filter(id=>buy||S.stock.find(x=>x.id===id).n>0), L0=pool.length?pool:A;
+    const cru=gn==='legume'?L0.filter(id=>isCru(S.stock.find(x=>x.id===id))):[], L=cru.length?[...L0.filter(id=>!cru.includes(id)),'__cru']:L0, at=((day%L.length)+L.length)%L.length, pick=L[at];
+    if(pick==='__cru'){ // toutes les façons : seule, à deux, les trois
+      const combos=[]; for(let m=1;m<(1<<cru.length);m++) combos.push(cru.filter((_,b)=>m&(1<<b)));
+      combos.sort((a,b)=>a.length-b.length); const tour=Math.floor(day/L.length), set=combos[((tour%combos.length)+combos.length)%combos.length];
+      uses=uses.filter(id=>!A.includes(id)||set.includes(id)); set.forEach(id=>qx[id]=CRU_Q(S.stock.find(x=>x.id===id),set.length)); picks.push([gn,set]); return; }
     uses=uses.filter(id=>!A.includes(id)||id===pick); picks.push([gn,pick]); });
   // le nom du produit du jour dans le texte : « Soupe (Velouté poireaux) + viande (Cordon bleu)… »
-  let text=B.text||''; picks.forEach(([gn,id])=>{ const st=S.stock.find(x=>x.id===id), re={soupe:/soupe/i,viande:/viande/i,feculent:/féculent/i,legume:/légumes?/i}[gn];
-    if(st&&re&&re.test(text)) text=text.replace(re,m=>`${m} (${shortName(st.text)})`); });
-  return {text,uses,q:{...(B.q||{})},eaten:false}; };
+  let text=B.text||''; picks.forEach(([gn,id])=>{ const L=[].concat(id).map(i=>S.stock.find(x=>x.id===i)).filter(Boolean), re={soupe:/soupe/i,viande:/viande/i,feculent:/féculent/i,legume:/légumes?/i}[gn];
+    if(L.length&&re&&re.test(text)) text=text.replace(re,m=>`${m} (${L.map(st=>shortName(st.text)).join(' + ')})`); });
+  return {text,uses,q:{...(B.q||{}),...qx},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
 const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)||WEIGHT_U.includes(s.u)?recoQty(s).n||1:0); // sans quantité écrite : la portion conseillée (1 bol de soupe = 0,3 brique)
 // quantité écrite dans un repas qui ne va pas avec l'unité du stock (ex. « 1 » sachet devenu 1 kg) → conseil de l'unité actuelle
@@ -2177,8 +2189,14 @@ function carryAllSoups(){
     if(hasSoup){ n+=carrySoup(wk,key); sl.carried=true; } }));
   if(n) save();
 }
+function addLunchExtras(){ if(S.lunchExtras) return 0; S.lunchExtras=1; const B=habOf('midi'); if(!B.on) return 1;
+  B.uses=B.uses||[]; B.q=B.q||{}; B.altg=B.altg||{};
+  [['Friand',/friand/,'viande','viande',2],['Salade verte',/(^|[^a-z])(salade(?! de (fruit|pate|riz|tomate))|laitue|batavia|iceberg)/,'legume','fruits',0.33],['Tomates',/tomate(?!.*(sauce|coulis|concentre|seche))/,'legume','fruits',2],['Concombre',/concombre/,'legume','fruits',0.5]].forEach(([text,re,g,cat,q])=>{
+    let st=S.stock.find(x=>re.test(NT(x))&&!isSoup(x)); if(!st){ st={id:uid(),text,cat,n:0,u:'piece'}; S.stock.push(st); }
+    if(!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=q; } B.altg[st.id]=g; });
+  return 1; }
 function mealsHtml(){
-  eatPast(); carryAllSoups();
+  eatPast(); carryAllSoups(); if(addLunchExtras()) save();
   if(!mealsHtml.fixed){ mealsHtml.fixed=1; let ch=repairCarried(); S.stock.forEach(st=>ch+=fixMealQ(st)); if(ch) save(); }
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
   const pastN=[...Array(7)].filter((_,i)=>addDays(wk,i)<today).length;
@@ -2188,7 +2206,7 @@ function mealsHtml(){
     return `<div class="card mealday ${iso<today?'pastday':''} ${iso===today?'today':''}"><h2>${d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'short'})}${iso===today?' <span class="chip nowchip">aujourd\'hui</span>':''}</h2>
       ${MEAL_SLOTS.map(([k,l])=>{ const key=i+'-'+k, habit=!W[key]&&habOf(k).on, sl=W[key]||(habit?bfSlot(k,iso):{}), open=mealOpen===wk+'|'+key, has=sl.text||(sl.uses||[]).length;
         const used=(sl.uses||[]).map(id=>S.stock.find(s=>s.id===id)).filter(Boolean), same=used.map(s=>shortName(s.text)).join(' + ')===sl.text;
-        const chips=used.map(s=>`<span class="chip">🥫 ${esc(qtyLabel(s,takeOf(s,sl,s.id)))} ${esc(shortName(s.text))}</span>`).join(' ');
+        const chips=used.map(s=>`<span class="chip">${s.n<=0&&!sl.eaten?'🛒':'🥫'} ${esc(qtyLabel(s,takeOf(s,sl,s.id)))} ${esc(shortName(s.text))}${s.n<=0&&!sl.eaten?' · à acheter':''}</span>`).join(' ');
         return `<div class="meal ${sl.eaten?'eaten':''}"><span class="mlabel">${l}</span>
           <span class="mtext">${has?`${esc(sl.text||'')}${chips?`<span class="chips" style="margin:4px 0 0">${chips}</span>`:''}${S.health.on?balanceHtml(sl,k,key):''}`:'<span class="sub">—</span>'}</span>
           <span class="mbtn">${has?`<button class="ghost" data-meaten="${key}" title="${sl.eaten?(sl.auto?'Retiré du stock tout seul (jour passé). Touche si tu ne l\'as pas mangé : remet le stock':'Pas encore mangé : remet le stock'):'Mangé : je valide, ça retire du stock'}">${sl.eaten?'↺':'✓'}</button>`:''}${sl.eaten?'':`<button class="ghost ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?'on':''}" data-midea="${key}" title="Des idées avec mon stock : je choisis">💡</button>`}
