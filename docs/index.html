@@ -1774,6 +1774,11 @@ const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B); let uses=[...(
   return {text:B.text,uses,q:{...(B.q||{})},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
 const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)?1:0);
+// quantité écrite dans un repas qui ne va pas avec l'unité du stock (ex. « 1 » sachet devenu 1 kg) → conseil de l'unité actuelle
+function qFits(st,q){ const r=recoQty(st).n; if(!WEIGHT_U.includes(st.u)||!(q>0)||!r) return true; return q<=r*3; }
+function fixMealQ(st,force){ let ch=0; const fix=sl=>{ if(!sl||sl.eaten||!(sl.uses||[]).includes(st.id)) return; sl.q=sl.q||{};
+    if(force||(sl.q[st.id]&&!qFits(st,+sl.q[st.id]))){ sl.q[st.id]=recoQty(st).n; ch++; } };
+  Object.values(S.meals).forEach(w=>Object.values(w).forEach(fix)); ['matin','midi','soir'].forEach(k=>fix(habOf(k))); return ch; }
 /* Petit-déj : on garde le stock réservé jusqu'à S.breakfast.until (sinon 7 jours) */
 function bfDays(k='matin'){ const B=habOf(k), t=todayKey(); if(B.until&&B.until>=t) return Math.round((new Date(B.until+'T12:00:00')-new Date(t+'T12:00:00'))/864e5)+1; return 7; }
 function bfMornings(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++){ const dt=new Date(addDays(todayKey(),i)+'T12:00:00'); if(!(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-'+k]) n++; } return n; }
@@ -2299,10 +2304,11 @@ document.addEventListener('input',e=>{ const t=e.target; if(t.dataset&&t.dataset
 document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-stclear]'); if(!b) return;
   stQuery=''; const i=document.querySelector('[data-stsearch]'); if(i){ i.value=''; i.focus(); } stockFilter(); });
 function stockHtml(){
+  if(!stockHtml.fixed){ stockHtml.fixed=1; let ch=0; S.stock.forEach(st=>ch+=fixMealQ(st)); if(ch) save(); }
   if(!S.stock.some(x=>x.id===stEdit)) stEdit=null;
   const sq=stNorm(stQuery);
   const row=s=>{ const p=plannedOf(s.id), a=s.n-p;
-    return `<div data-strow="${esc(stNorm(s.text))}" ${stMatch(s,sq)?'':'hidden'}><div class="step shoprow"><span class="t" style="flex:1 1 160px;min-width:0">${esc(s.text)}<br><span class="sub">${p?`${p} prévu${p>1?'s':''} pour les repas · `:''}${a<0?`<b class="negtxt">⚠️ il en manque ${unitTxt(s.u,-a)}</b>`:s.n<=0?'épuisé':`<b>${unitTxt(s.u,a)}</b> dispo`}</span></span>
+    return `<div data-strow="${esc(stNorm(s.text))}" ${stMatch(s,sq)?'':'hidden'}><div class="step shoprow"><span class="t" style="flex:1 1 160px;min-width:0">${esc(s.text)}<br><span class="sub">${s.n<=0?'<b>épuisé</b>':`<b>${unitTxt(s.u,s.n)}</b> à la maison`}${p?` · repas prévus : ${unitTxt(s.u,p)}`:''}${a<0?` · <b class="negtxt">⚠️ il en manque ${unitTxt(s.u,-a)}</b>`:p&&a>0?` · reste libre : ${unitTxt(s.u,a)}`:''}</span></span>
       <span class="ctl"><span class="qty"><button class="ghost" data-stq="-1" data-id="${s.id}" aria-label="Un de moins">−</button><button class="ghost" data-stset="${s.id}" title="Écrire la quantité" style="font-weight:800;min-width:34px">${numTxt(s.n)}</button><button class="ghost" data-stq="1" data-id="${s.id}" aria-label="Un de plus">+</button></span>
       <button class="ghost" data-stedit="${s.id}" aria-label="Modifier" title="Modifier le nom, le rayon, la quantité ou l'unité">✏️</button>
       <button class="ghost" data-stbuy="${s.id}" title="Ajouter à ma liste de courses">🛒</button><button class="ghost" data-stdel="${s.id}" aria-label="Supprimer">✕</button></span></div>${stEdit===s.id?stockForm(s):''}</div>`; };
@@ -2509,7 +2515,7 @@ $('#tab-shop').addEventListener('submit',e=>{
     B.setup=true; bfOpen=null; save(); renderShop(); return; }
   if(d.stform){ e.preventDefault(); const st=S.stock.find(x=>x.id===d.stform); if(!st) return;
     const text=v('text'), n=parseFloat(String(v('n')).replace(',','.')); if(!text) return alert('Écris un nom.'); if(!(n>=0)) return alert('Écris une quantité (ex : 3 ou 1,5).');
-    st.text=text; st.cat=v('cat')||st.cat; st.u=v('u')||st.u; st.n=n; stEdit=null; save(); renderShop(); return; }
+    const oldU=st.u; st.text=text; st.cat=v('cat')||st.cat; st.u=v('u')||st.u; st.n=n; if(st.u!==oldU) fixMealQ(st,true); stEdit=null; save(); renderShop(); return; }
   if(d.stockadd){ e.preventDefault(); const text=v('text'); if(!text) return;
     const n=parseFloat(String(v('n')).replace(',','.')); if(!(n>0)) return alert('Écris une quantité (ex : 3 ou 1,5).');
     S.stock.push({id:uid(),text,cat:v('cat')||'sale',n,u:v('u')||'piece'}); save(); renderShop(); return; }
