@@ -1748,7 +1748,7 @@ function bfLink(){ const B=S.breakfast; if(B.linked||!S.stock.length) return;
   [[/petit.?pain|baguette|\bpains?\b/i,1],[/fromage|emmental|comté|vache qui rit|camembert|raclette/i,1],[/œuf|oeuf/i,2]].forEach(([re,q])=>{
     const st=S.stock.find(x=>re.test(x.text)); if(st&&!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=q; } });
   if(B.uses.length){ B.linked=true; save(); } }
-/* Produits « à tour de rôle » : plusieurs soupes, viandes, féculents ou légumes se partagent les repas (1 seul par repas et par groupe) */
+/* Produits « à tour de rôle » (une soupe reste 3 soirs d'affilée) : plusieurs soupes, viandes, féculents ou légumes se partagent les repas (1 seul par repas et par groupe) */
 const GRP_LBL={soupe:'soupe',viande:'viande',feculent:'féculent',legume:'légume',choix:'au choix'};
 const autoGrp=st=>{ const t=NT(st); if(isSoup(st)) return 'soupe'; if(/\bpain|baguette|biscotte|brioche/.test(t)||/fromage|compote|yaourt|dessert|liegeois|creme|mousse|flan/.test(t)) return '';
   if(['viande','charcut'].includes(st.cat)||/poulet|dinde|boeuf|steak|porc|veau|saucisse|jambon|cordon|escalope|nugget|burger|cuisse|lardon|poisson|saumon|thon/.test(t)) return 'viande';
@@ -1768,8 +1768,10 @@ function altAlloc(B,m){ const res={}, miss={};
 const habNeed=(k,id)=>{ const B=habOf(k), st=S.stock.find(x=>x.id===id); if(!st||!B.on||!(B.uses||[]).includes(id)) return 0; const m=bfMornings(k);
   return altIds(B).includes(id)?(altAlloc(B,m).res[id]||0)*takeOf(st,B,id):takeOf(st,B,id)*m; };
 const keyIso=key=>addDays(S.shop.week||mondayOf(new Date()),+String(key).split('-')[0]);
+// soupe : 3 soirs d'affilée, en commençant un dimanche (dim-lun-mar, mer-jeu-ven, sam-dim-lun…)
+const SOUP_D0=Math.floor(new Date('2026-11-29T12:00:00')/864e5);
 const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B); let uses=[...(B.uses||[])];
-  Object.values(G).forEach((A,gi)=>{ const day=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
+  Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L=pool.length?pool:A, pick=L[((day%L.length)+L.length)%L.length];
     uses=uses.filter(id=>!A.includes(id)||id===pick); });
   return {text:B.text,uses,q:{...(B.q||{})},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
