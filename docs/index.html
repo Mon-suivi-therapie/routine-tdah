@@ -1447,6 +1447,7 @@ function renderShop(){
   $('#tab-shop').innerHTML=shopHead()+budgetCard()+`<div class="card"><h2>🛒 Ma liste de courses${S.shop.store?` <span class="chip">🏪 ${esc(S.shop.store)}</span>`:''}</h2>
     ${storeBar(all)}
     ${shopNote?`<p class="msg" style="margin:10px 0">${shopNote}</p>`:''}
+    ${S.shop.driveNote&&S.shop.cur==='2026-12'?`<p class="msg" style="margin:10px 0">${esc(S.shop.driveNote)} <button class="ghost" data-drivenote="1" aria-label="Fermer">✕</button></p>`:''}
     ${!all.length&&prevM&&!shopPickM?`<div class="row" style="justify-content:flex-start;margin:8px 0"><button class="primary" data-shcopy="${prevM}">📋 Reprendre toute la liste de ${esc(monthLabel(prevM).toLowerCase())}</button></div>`:''}
     ${shopPickM?shopPickHtml():`<div class="row" style="justify-content:flex-start;margin:8px 0"><button class="ghost" data-shpopen="1">📋 Reprendre des articles du mois d’avant</button></div>`}
     <p class="sub">${it.length?(left.length?`<b>${nLeft}</b> article${nLeft>1?'s':''} à prendre · reste ~<b>${euro(sumOf(left))}</b> · total liste ~${euro(sumOf(it))}${saved>0.004?` · 🏷️ ${euro(saved)} économisés`:''}`:'🎉 Tout est dans le panier, bravo !'):'Ta liste est vide.'}</p>
@@ -1656,6 +1657,43 @@ const SHOP_DEF_STORE='E.Leclerc';
 if(!S.shop.stores) S.shop.stores=[SHOP_DEF_STORE,'Action'];
 if(!S.shop.cur) S.shop.cur=S.acc.cur; // la liste existante va avec le mois des comptes (pour garder le lien avec le budget)
 S.shop.items.forEach(x=>{ if(!x.m) x.m=S.shop.cur; if(!x.store) x.store=SHOP_DEF_STORE; });
+/* Panier E.Leclerc Drive du 5 décembre 2026 (53 produits) : met à jour la liste de décembre, une seule fois.
+   [rayon, nom, prix à l'unité, quantité, comment le retrouver dans la liste] */
+const DRIVE_1205=[
+  ['viande','Paupiettes de porc Ferial x3 (390 g)',5.08,1,/paupiette/],
+  ['viande','Saucisses de Toulouse x4 (400 g)',3.90,1,/toulouse/],
+  ['viande','Merguez Eco+ x6 (330 g)',3.00,1,/merguez/],
+  ['viande','Aiguillettes de poulet Volandrie (210 g)',2.95,2,/aiguillette/],
+  ['viande','Chipolatas Eco+ x6 (330 g)',2.29,1,/chipolata/],
+  ['pain','Pain de mie complet sans croûte Harrys (500 g)',1.76,3,/pain de mie/],
+  ['pain','Petits pains précuits Epi d’or x6',0.99,5,/petits? pains?/],
+  ['laitier','Œufs au sol Eco+ x10',1.81,6,/oeuf|œuf/],
+  ['laitier','Milky fromage à tartiner Les Croisés (12 portions)',1.85,1,/milky/],
+  ['laitier','Fromage fondu Eco+ (24 portions)',2.43,2,/fromage fondu|vache qui rit/],
+  ['laitier','Mousse liégeoise chocolat Délisse (8 x 80 g)',2.30,1,/mousse/],
+  ['laitier','Liégeois chocolat Délisse (12 x 100 g)',3.14,2,/^(?!.*mousse).*liegeois/],
+  ['sucre','Compote pomme-banane Douceur du Verger (4 x 100 g)',1.24,7,/compote/],
+  ['charcut','Lardons fumés Eco+ (2 x 100 g)',1.07,2,/lardon|allumettes de bacon/],
+  ['surgele','Crêpes demi-lune jambon-emmental Eco+ x20 (1 kg)',2.22,1,/crepe/],
+  ['surgele','Feuilletés (friands) jambon-fromage Eco+ x10 (650 g)',2.52,2,/feuillete|friand/],
+  ['surgele','Bâtonnets de poisson pané Eco+ x15 (450 g)',1.94,2,/batonnet|poisson pane/],
+  ['surgele','Burgers Eco+ x10 (1 kg)',7.89,1,/burger/],
+  ['surgele','Cordons bleus de poulet Eco+ (800 g)',3.66,1,/cordon/],
+  ['surgele','Nuggets de volaille Eco+ (500 g)',2.03,1,/nugget/],
+  ['sale','Soupe déshydratée Knorr 9 légumes (75 cl)',0.84,4,/9 legumes/],
+  ['boisson','Eau Cristaline 6 x 1,5 L',1.15,3,/cristaline/],
+  ['boisson','Jus multifruits Jafaden (6 x 20 cl)',1.79,2,/(^|[^a-z])jus/],
+  ['animal','Croquettes chat stérilisé Ultima au saumon (3 kg)',11.32,1,/croquette.*saumon/]];
+if(!(S.shop.imp||[]).includes('drive-1205')){ const M='2026-12', st=SHOP_DEF_STORE, nt=t=>String(t).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/œ/g,'oe').toLowerCase(), used=new Set(), mine=S.shop.items.filter(x=>x.m===M&&x.store===st&&!(x.price<0));
+  let up=0, add=0;
+  DRIVE_1205.forEach(([cat,text,price,qty,re])=>{ const x=mine.find(i=>!used.has(i)&&re.test(nt(i.text)));
+    if(x){ used.add(x); Object.assign(x,{text,price,qty}); delete x.promo; up++; }
+    else { const it={id:uid(),cat,text,price,qty,done:false,m:M,store:st}; S.shop.items.push(it); used.add(it); add++; } });
+  S.shop.items=S.shop.items.filter(x=>!(x.m===M&&x.store===st&&x.price<0)); // anciennes lignes de promo
+  const rest=mine.filter(x=>!used.has(x)&&!x.done);
+  (S.shop.imp=S.shop.imp||[]).push('drive-1205'); if(S.shop.cur<M) S.shop.cur=M;
+  S.shop.driveNote=`🛒 Liste de décembre mise à jour avec ton panier Drive : ${up} article${up>1?'s':''} mis à jour, ${add} ajouté${add>1?'s':''} (53 produits).`+(rest.length?` Pas dans le panier, je les ai laissés : ${rest.map(x=>x.text).join(', ')}. Touche ✕ si tu n’en as plus besoin.`:'');
+  save(); }
 if(!S.stock) S.stock=[]; S.stock.forEach(x=>{ if(!x.u) x.u='portion'; }); if(!S.meals) S.meals={}; if(!S.events) S.events=[];
 let shopNote='', mealOpen=null, shopPickM=null, shopPickSel={};
 // mémoire des articles achetés (retirés de la liste), pour pouvoir les reprendre un autre mois
@@ -2441,6 +2479,7 @@ $('#tab-shop').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return; const d=b.dataset;
   if(d.sv){ S.shop.view=d.sv; mealOpen=null; save(); renderShop(); return; }
   if(d.shm){ S.shop.cur=shiftMonth(S.shop.cur,+d.shm); shopNote=''; shopEditOpen=shopPromoOpen=null; shopPickM=null; save(); renderShop(); return; }
+  if(d.drivenote){ delete S.shop.driveNote; save(); renderShop(); return; }
   if(d.shpopen){ shopPickM=shiftMonth(S.shop.cur,-1); shopPickSel={}; renderShop(); return; }
   if(d.shpclose){ shopPickM=null; shopPickSel={}; renderShop(); return; }
   if(d.shpm){ shopPickM=shiftMonth(shopPickM,+d.shpm); shopPickSel={}; renderShop(); return; }
