@@ -1684,16 +1684,25 @@ const DRIVE_1205=[
   ['boisson','Eau Cristaline 6 x 1,5 L',1.15,3,/cristaline/],
   ['boisson','Jus multifruits Jafaden (6 x 20 cl)',1.79,2,/(^|[^a-z])jus/],
   ['animal','Croquettes chat stérilisé Ultima au saumon (3 kg)',11.32,1,/croquette.*saumon/]];
-if(!(S.shop.imp||[]).includes('drive-1205')){ const M='2026-12', st=SHOP_DEF_STORE, nt=t=>String(t).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/œ/g,'oe').toLowerCase(), used=new Set(), mine=S.shop.items.filter(x=>x.m===M&&x.store===st&&!(x.price<0));
+// panier modifié (59 produits, 123,40 €) : 5 produits en plus
+const DRIVE_1205B=[
+  ['fruits','Concombre',1.09,1,/concombre/],
+  ['fruits','Salade iceberg Eco+',0.99,1,/iceberg|(^|[^a-z])salade(?! de)/],
+  ['fruits','Tomates cerises Eco+ (barquette 250 g)',0.99,2,/tomate/],
+  ['surgele','Purée de pommes de terre Pom’lisse surgelée (750 g)',2.05,1,/^(?!.*(butternut|carotte|legume|grenaille)).*puree/],
+  ['surgele','Purée butternut-patate douce Notre Jardin (750 g)',3.49,1,/butternut/]];
+function driveImport(key,LIST,info){ if((S.shop.imp||[]).includes(key)) return;
+  const M='2026-12', st=SHOP_DEF_STORE, nt=t=>String(t).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/œ/g,'oe').toLowerCase(), used=new Set(), mine=S.shop.items.filter(x=>x.m===M&&x.store===st&&!(x.price<0));
   let up=0, add=0;
-  DRIVE_1205.forEach(([cat,text,price,qty,re])=>{ const x=mine.find(i=>!used.has(i)&&re.test(nt(i.text)));
+  LIST.forEach(([cat,text,price,qty,re])=>{ const x=mine.find(i=>!used.has(i)&&re.test(nt(i.text)));
     if(x){ used.add(x); Object.assign(x,{text,price,qty}); delete x.promo; up++; }
     else { const it={id:uid(),cat,text,price,qty,done:false,m:M,store:st}; S.shop.items.push(it); used.add(it); add++; } });
   S.shop.items=S.shop.items.filter(x=>!(x.m===M&&x.store===st&&x.price<0)); // anciennes lignes de promo
-  const rest=mine.filter(x=>!used.has(x)&&!x.done);
-  (S.shop.imp=S.shop.imp||[]).push('drive-1205'); if(S.shop.cur<M) S.shop.cur=M;
-  S.shop.driveNote=`🛒 Liste de décembre mise à jour avec ton panier Drive : ${up} article${up>1?'s':''} mis à jour, ${add} ajouté${add>1?'s':''} (53 produits).`+(rest.length?` Pas dans le panier, je les ai laissés : ${rest.map(x=>x.text).join(', ')}. Touche ✕ si tu n’en as plus besoin.`:'');
+  const all=[...DRIVE_1205,...DRIVE_1205B], rest=S.shop.items.filter(x=>x.m===M&&x.store===st&&!x.done&&!(x.price<0)&&!all.some(([,,,,re])=>re.test(nt(x.text))));
+  (S.shop.imp=S.shop.imp||[]).push(key); if(S.shop.cur<M) S.shop.cur=M;
+  S.shop.driveNote=`🛒 Liste de décembre mise à jour avec ton panier Drive (${info}) : ${up} article${up>1?'s':''} mis à jour, ${add} ajouté${add>1?'s':''}.`+(rest.length?` Pas dans le panier, je les ai laissés : ${rest.map(x=>x.text).join(', ')}. Touche ✕ si tu n’en as plus besoin.`:'');
   save(); }
+driveImport('drive-1205',DRIVE_1205,'53 produits'); driveImport('drive-1205b',DRIVE_1205B,'59 produits, 123,40 €');
 if(!S.stock) S.stock=[]; S.stock.forEach(x=>{ if(!x.u) x.u='portion'; }); if(!S.meals) S.meals={}; if(!S.events) S.events=[];
 let shopNote='', mealOpen=null, shopPickM=null, shopPickSel={};
 // mémoire des articles achetés (retirés de la liste), pour pouvoir les reprendre un autre mois
