@@ -1850,12 +1850,15 @@ function fixMealQ(st,force){ let ch=0; const fix=sl=>{ if(!sl||sl.eaten||!(sl.us
   Object.values(S.meals).forEach(w=>Object.values(w).forEach(fix)); ['matin','midi','soir'].forEach(k=>fix(habOf(k))); return ch; }
 /* Petit-déj : on garde le stock réservé jusqu'à S.breakfast.until (sinon 7 jours) */
 function bfDays(k='matin'){ const B=habOf(k), t=todayKey(); if(B.until&&B.until>=t) return Math.round((new Date(B.until+'T12:00:00')-new Date(t+'T12:00:00'))/864e5)+1; return 7; }
-function bfMornings(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++){ const dt=new Date(addDays(todayKey(),i)+'T12:00:00'); if(!(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-'+k]) n++; } return n; }
+/* Jours où je ne mange pas à la maison : S.mealAway = ['AAAA-MM-JJ', …] (+ la période « Pas à la maison » si elle est prévue) */
+const mealAwayDay=iso=>(S.mealAway||[]).includes(iso)||!!(S.away&&S.away.from<=iso&&iso<=S.away.until);
+function bfAwayN(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++) if(mealAwayDay(addDays(todayKey(),i))) n++; return n; }
+function bfMornings(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++){ const iso=addDays(todayKey(),i), dt=new Date(iso+'T12:00:00'); if(mealAwayDay(iso)) continue; if(!(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-'+k]) n++; } return n; }
 function plannedOf(id){ return plannedInfo(id).n; }
 function plannedInfo(id){ const st=S.stock.find(x=>x.id===id); if(!st) return {n:0,c:0,per:[]}; let n=0, c=0; const per=[];
   const addP=(q,k)=>{ if(!(k>0)) return; n+=q*k; c+=k; per.push(q); };
   const today=todayKey();
-  Object.entries(S.meals).forEach(([wk,w])=>Object.entries(w).forEach(([key,sl])=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)&&addDays(wk,+key.split('-')[0])>=today) addP(takeOf(st,sl,id),1); }));
+  Object.entries(S.meals).forEach(([wk,w])=>Object.entries(w).forEach(([key,sl])=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)&&addDays(wk,+key.split('-')[0])>=today&&!mealAwayDay(addDays(wk,+key.split('-')[0]))) addP(takeOf(st,sl,id),1); }));
   ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(B&&B.on&&(B.uses||[]).includes(id)){ if(altIds(B).includes(id)) addP(takeOf(st,B,id),altAlloc(B,bfMornings(k)).res[id]||0); else addP(takeOf(st,B,id),bfMornings(k)); } });
   return {n:Math.round(n*1000)/1000,c,per}; }
 const availOf=s=>s.n-plannedOf(s.id);
@@ -2248,10 +2251,14 @@ function mealsHtml(){
   if(!mealsHtml.fixed){ mealsHtml.fixed=1; let ch=repairCarried(); S.stock.forEach(st=>ch+=fixMealQ(st)); if(ch) save(); }
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
   const pastN=[...Array(7)].filter((_,i)=>addDays(wk,i)<today).length;
-  const toCheck=Object.entries(W).filter(([key,sl])=>sl&&!sl.eaten&&(sl.uses||[]).length&&addDays(wk,+key.split('-')[0])<today).length;
+  const toCheck=Object.entries(W).filter(([key,sl])=>sl&&!sl.eaten&&(sl.uses||[]).length&&addDays(wk,+key.split('-')[0])<today&&!mealAwayDay(addDays(wk,+key.split('-')[0]))).length;
   const days=[...Array(7)].map((_,i)=>{ const iso=addDays(wk,i), d=new Date(iso+'T12:00:00');
     if(iso<today&&!showPast) return '';
-    return `<div class="card mealday ${iso<today?'pastday':''} ${iso===today?'today':''}"><h2>${d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'short'})}${iso===today?' <span class="chip nowchip">aujourd\'hui</span>':''}</h2>
+    const dTitle=`${d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'short'})}${iso===today?' <span class="chip nowchip">aujourd\'hui</span>':''}`;
+    if(mealAwayDay(iso)) return `<div class="card mealday awaycard ${iso<today?'pastday':''}"><h2>${dTitle} <span class="chip">✈️ absente</span></h2>
+      <p class="sub" style="margin:4px 0">Pas de repas à la maison ce jour-là : rien n'est prévu ni gardé dans le stock.</p>
+      ${(S.mealAway||[]).includes(iso)?`<button class="ghost" data-away="${iso}">🏠 Finalement je suis là</button>`:'<p class="sub">(période « Pas à la maison » dans 🏠 Maison › 🏖️ Vacances)</p>'}</div>`;
+    return `<div class="card mealday ${iso<today?'pastday':''} ${iso===today?'today':''}"><h2>${dTitle}${iso>=today?` <button class="ghost" data-away="${iso}" title="Je ne mange pas à la maison ce jour-là" style="font-size:.8rem;padding:2px 8px;text-transform:none">✈️ Absente</button>`:''}</h2>
       ${MEAL_SLOTS.map(([k,l])=>{ const key=i+'-'+k, habit=!W[key]&&habOf(k).on, sl=W[key]||(habit?bfSlot(k,iso):{}), open=mealOpen===wk+'|'+key, has=sl.text||(sl.uses||[]).length;
         const used=(sl.uses||[]).map(id=>S.stock.find(s=>s.id===id)).filter(Boolean), same=used.map(s=>shortName(s.text)).join(' + ')===sl.text;
         const chips=used.map(s=>`<span class="chip">${s.n<=0&&!sl.eaten?'🛒':'🥫'} ${esc(qtyLabel(s,takeOf(s,sl,s.id)))} ${esc(shortName(s.text))}${s.n<=0&&!sl.eaten?' · à acheter':''}</span>`).join(' ');
@@ -2263,7 +2270,20 @@ function mealsHtml(){
           ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?ideaPickHtml(k):''}${open?mealForm(key,sl,!!W[key]&&habOf(k).on):''}${recOpen&&recOpen.endsWith('|'+wk+'|'+key)?recipeHtml(recOpen.split('|')[0]):''}</div>`; }).join('')}</div>`; }).join('');
   return `<div class="card"><div class="row monthnav" style="margin:0"><button class="ghost" data-mwk="-7" aria-label="Semaine précédente">◀</button><b>🍽️ Semaine du ${new Date(wk+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}</b><button class="ghost" data-mwk="7" aria-label="Semaine suivante">▶</button></div>
     <p class="sub">Prévois tes repas avec ce que tu as déjà. 💡 propose une idée avec ton stock, ✓ quand c'est mangé (ça retire du stock).</p></div>
-    ${healthHtml(W)}${habitHtml('matin')}${habitHtml('midi')}${habitHtml('soir')}${pastN?`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><button class="ghost" data-showpast="1">${showPast?'🙈 Cacher':'👁 Voir'} les jours passés (${pastN})</button><span class="sub">${toCheck?`⚠️ <b>${toCheck} repas pas encore validé${toCheck>1?'s':''}</b> : touche ✓ si tu l’as mangé, ça retire du stock.`:'Le stock ne baisse que quand tu valides un repas avec ✓.'}</span></div>`:''}${days}${stockHtml()}`;
+    ${awayCalHtml()}${healthHtml(W)}${habitHtml('matin')}${habitHtml('midi')}${habitHtml('soir')}${pastN?`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><button class="ghost" data-showpast="1">${showPast?'🙈 Cacher':'👁 Voir'} les jours passés (${pastN})</button><span class="sub">${toCheck?`⚠️ <b>${toCheck} repas pas encore validé${toCheck>1?'s':''}</b> : touche ✓ si tu l’as mangé, ça retire du stock.`:'Le stock ne baisse que quand tu valides un repas avec ✓.'}</span></div>`:''}${days}${stockHtml()}`;
+}
+let awayM=null; // mois affiché dans le calendrier des absences
+function awayCalHtml(){
+  const today=todayKey(), M=awayM||(awayM=today.slice(0,7)), first=M+'-01', d0=new Date(first+'T12:00:00'), nd=new Date(d0.getFullYear(),d0.getMonth()+1,0).getDate();
+  const L=S.mealAway||[], inM=L.filter(x=>x.startsWith(M)), fut=L.filter(x=>x>=today).length;
+  const blanks=(d0.getDay()+6)%7, cells=[...Array(blanks)].map(()=>'<span></span>').concat([...Array(nd)].map((_,i)=>{ const iso=M+'-'+String(i+1).padStart(2,'0'), on=mealAwayDay(iso), past=iso<today;
+    return `<button type="button" class="ghost ${on?'on':''}" data-away="${iso}" ${past?'disabled':''} title="${on?'Absente':'À la maison'}" style="padding:6px 0;min-width:0;${on?'background:#f3c677;color:#3a2c18;font-weight:700':''}${past?';opacity:.35':''}">${i+1}</button>`; })).join('');
+  const prev=new Date(d0.getFullYear(),d0.getMonth()-1,15).toLocaleDateString('sv').slice(0,7), next=new Date(d0.getFullYear(),d0.getMonth()+1,15).toLocaleDateString('sv').slice(0,7);
+  return `<details class="card" data-awaydet ${S.awayCalOpen?'open':''}><summary style="cursor:pointer;font-weight:700">✈️ Mes jours d'absence${fut?` <span class="chip">${fut} jour${fut>1?'s':''} à venir</span>`:''}</summary>
+    <p class="sub">Touche les jours où tu ne manges pas à la maison : pas de repas prévu ces jours-là, et le stock à garder (petit-déj, midi, soir habituels) baisse d'autant.</p>
+    <div class="row monthnav" style="margin:6px 0"><button class="ghost" data-awaym="${prev}" ${prev<today.slice(0,7)?'disabled':''} aria-label="Mois précédent">◀</button><b style="text-transform:capitalize">${d0.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</b><button class="ghost" data-awaym="${next}" aria-label="Mois suivant">▶</button></div>
+    <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">${['L','M','M','J','V','S','D'].map(x=>`<span class="sub">${x}</span>`).join('')}${cells}</div>
+    <p class="sub" style="margin:8px 0 0">${inM.length?`<b>${inM.length} jour${inM.length>1?'s':''}</b> d'absence en ${d0.toLocaleDateString('fr-FR',{month:'long'})}.`:'Aucun jour d’absence ce mois-ci.'}${inM.length?` <button class="ghost" data-awayclr="${M}">Tout effacer ce mois</button>`:''}</p></details>`;
 }
 function bfReserveHtml(used,k){
   const B=habOf(k), H=HABS[k], m=bfMornings(k), dl=B.until&&B.until>=todayKey();
@@ -2278,7 +2298,7 @@ function bfReserveHtml(used,k){
   const short=(al&&Object.values(al.miss).some(x=>x>0))||used.filter(s=>!A.includes(s.id)).some(s=>{ const per=takeOf(s,B,s.id); return per&&per*m>s.n-(plannedOf(s.id)-per*m); });
   const pl=m>1?H.pl:H.name;
   return `<div class="bfres"><label class="sub" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">🔒 Garder pour mes ${H.pl} jusqu'au <input type="date" data-bfuntil="${k}" value="${esc(B.until||'')}" min="${todayKey()}" style="width:auto"></label>
-    <p class="sub" style="margin:6px 0">${dl?`<b>${m} ${pl}</b> d'ici le ${new Date(B.until+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}`:`Sans date : je garde de quoi faire <b>${m} ${pl}</b> (7 jours)`}. Ce stock est réservé : les autres repas ne le prennent pas.</p>
+    <p class="sub" style="margin:6px 0">${(()=>{ const a=bfAwayN(k); return a?`✈️ ${a} jour${a>1?'s':''} d’absence enlevé${a>1?'s':''}. `:''; })()}${dl?`<b>${m} ${pl}</b> d'ici le ${new Date(B.until+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}`:`Sans date : je garde de quoi faire <b>${m} ${pl}</b> (7 jours)`}. Ce stock est réservé : les autres repas ne le prennent pas.</p>
     ${used.length?`<ul class="ings">${rows}</ul>`:''}
     ${short?`<button class="ghost" data-bfbuy="${k}">🛒 Ajouter ce qui manque à ma liste</button>`:''}</div>`;
 }
@@ -2434,6 +2454,7 @@ function stockHtml(){
 }
 // Mon stock replié ou ouvert : je m'en souviens
 document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.stdet&&!!S.stockOpen!==d.open){ S.stockOpen=d.open; save(); } },true);
+document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&'awaydet' in d.dataset&&!!S.awayCalOpen!==d.open){ S.awayCalOpen=d.open; save(); } },true);
 /* Fêtes : Noël, anniversaires… */
 function nextDate(mm,dd){ const t=new Date(), y=t.getFullYear(), d=`${y}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`; return d>=todayKey()?d:`${y+1}-${d.slice(5)}`; }
 const PARTY_TPL={
@@ -2524,6 +2545,9 @@ $('#tab-shop').addEventListener('click',e=>{
     save(); pop('🛒'); alert(miss.length?`Ajouté à ta liste de ${monthLabel(S.shop.cur).toLowerCase()} : ${miss.map(m=>m[0]).join(', ')}.
 Pense à mettre le prix avec ✏️.`:'Tout est déjà dans ta liste. 🙂'); return; }
   if(d.showpast){ showPast=!showPast; renderShop(); return; }
+  if(d.away){ const L=S.mealAway=(S.mealAway||[]).filter(x=>x>=addDays(todayKey(),-60)), i=L.indexOf(d.away); if(i>=0) L.splice(i,1); else if(!(S.away&&S.away.from<=d.away&&d.away<=S.away.until)) L.push(d.away); L.sort(); save(); renderShop(); return; }
+  if(d.awaym){ awayM=d.awaym; renderShop(); return; }
+  if(d.awayclr){ S.mealAway=(S.mealAway||[]).filter(x=>!x.startsWith(d.awayclr)); save(); renderShop(); return; }
   if(d.bfedit){ bfOpen=d.bfedit; renderShop(); return; }
   if(d.bfclose){ bfOpen=null; renderShop(); return; }
   if(d.bfbuy){ const B=habOf(d.bfbuy), m=bfMornings(d.bfbuy), add=[], A=altIds(B);
