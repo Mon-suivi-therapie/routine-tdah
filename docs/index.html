@@ -1691,18 +1691,32 @@ const DRIVE_1205B=[
   ['fruits','Tomates cerises Eco+ (barquette 250 g)',0.99,2,/tomate/],
   ['surgele','Purée de pommes de terre Pom’lisse surgelée (750 g)',2.05,1,/^(?!.*(butternut|carotte|legume|grenaille)).*puree/],
   ['surgele','Purée butternut-patate douce Notre Jardin (750 g)',3.49,1,/butternut/]];
+// panier du 6 décembre (42 produits, 92,03 €) : quantités en moins, 4 produits enlevés (quantité 0)
+const DRIVE_1206=[
+  ['viande','Paupiettes de porc Ferial x3 (390 g)',5.08,0,/paupiette/],
+  ['viande','Saucisses de Toulouse x4 (400 g)',3.90,0,/toulouse/],
+  ['laitier','Mousse liégeoise chocolat Délisse (8 x 80 g)',2.30,0,/mousse/],
+  ['sale','Soupe déshydratée Knorr 9 légumes (75 cl)',0.84,0,/9 legumes/],
+  ['pain','Pain de mie complet sans croûte Harrys (500 g)',1.76,2,/pain de mie/],
+  ['pain','Petits pains précuits Epi d’or x6',0.99,3,/petits? pains?/],
+  ['laitier','Œufs au sol Eco+ x10',1.81,4,/oeuf|œuf/],
+  ['laitier','Fromage fondu Eco+ (24 portions)',2.43,1,/fromage fondu|vache qui rit/],
+  ['sucre','Compote pomme-banane Douceur du Verger (4 x 100 g)',1.24,5,/compote/],
+  ['surgele','Feuilletés (friands) jambon-fromage Eco+ x10 (650 g)',2.52,1,/feuillete|friand/],
+  ['surgele','Bâtonnets de poisson pané Eco+ x15 (450 g)',1.94,1,/batonnet|poisson pane/]];
 function driveImport(key,LIST,info){ if((S.shop.imp||[]).includes(key)) return;
   const M='2026-12', st=SHOP_DEF_STORE, nt=t=>String(t).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/œ/g,'oe').toLowerCase(), used=new Set(), mine=S.shop.items.filter(x=>x.m===M&&x.store===st&&!(x.price<0));
-  let up=0, add=0;
+  let up=0, add=0, del=[];
   LIST.forEach(([cat,text,price,qty,re])=>{ const x=mine.find(i=>!used.has(i)&&re.test(nt(i.text)));
+    if(!qty){ if(x&&!x.done){ S.shop.items=S.shop.items.filter(i=>i!==x); del.push(x.text); } return; } // plus dans le panier
     if(x){ used.add(x); Object.assign(x,{text,price,qty}); delete x.promo; up++; }
     else { const it={id:uid(),cat,text,price,qty,done:false,m:M,store:st}; S.shop.items.push(it); used.add(it); add++; } });
   S.shop.items=S.shop.items.filter(x=>!(x.m===M&&x.store===st&&x.price<0)); // anciennes lignes de promo
-  const all=[...DRIVE_1205,...DRIVE_1205B], rest=S.shop.items.filter(x=>x.m===M&&x.store===st&&!x.done&&!(x.price<0)&&!all.some(([,,,,re])=>re.test(nt(x.text))));
+  const all=[...DRIVE_1205,...DRIVE_1205B,...DRIVE_1206.filter(r=>r[3])], rest=S.shop.items.filter(x=>x.m===M&&x.store===st&&!x.done&&!(x.price<0)&&!all.some(([,,,,re])=>re.test(nt(x.text))));
   (S.shop.imp=S.shop.imp||[]).push(key); if(S.shop.cur<M) S.shop.cur=M;
-  S.shop.driveNote=`🛒 Liste de décembre mise à jour avec ton panier Drive (${info}) : ${up} article${up>1?'s':''} mis à jour, ${add} ajouté${add>1?'s':''}.`+(rest.length?` Pas dans le panier, je les ai laissés : ${rest.map(x=>x.text).join(', ')}. Touche ✕ si tu n’en as plus besoin.`:'');
+  S.shop.driveNote=`🛒 Liste de décembre mise à jour avec ton panier Drive (${info}) : ${up} article${up>1?'s':''} mis à jour, ${add} ajouté${add>1?'s':''}${del.length?`, ${del.length} enlevé${del.length>1?'s':''} (${del.join(', ')})`:''}.`+(rest.length?` Pas dans le panier, je les ai laissés : ${rest.map(x=>x.text).join(', ')}. Touche ✕ si tu n’en as plus besoin.`:'');
   save(); }
-driveImport('drive-1205',DRIVE_1205,'53 produits'); driveImport('drive-1205b',DRIVE_1205B,'59 produits, 123,40 €');
+driveImport('drive-1205',DRIVE_1205,'53 produits'); driveImport('drive-1205b',DRIVE_1205B,'59 produits, 123,40 €'); driveImport('drive-1206',DRIVE_1206,'42 produits, 92,03 €');
 if(!S.stock) S.stock=[]; S.stock.forEach(x=>{ if(!x.u) x.u='portion'; }); if(!S.meals) S.meals={}; if(!S.events) S.events=[];
 let shopNote='', mealOpen=null, shopPickM=null, shopPickSel={};
 // mémoire des articles achetés (retirés de la liste), pour pouvoir les reprendre un autre mois
