@@ -1810,7 +1810,7 @@ function bfLink(){ const B=S.breakfast; if(B.linked||!S.stock.length) return;
     const st=S.stock.find(x=>re.test(x.text)); if(st&&!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=q; } });
   if(B.uses.length){ B.linked=true; save(); } }
 /* Produits « à tour de rôle » (une soupe reste 3 soirs d'affilée) : plusieurs soupes, viandes, féculents ou légumes se partagent les repas (1 seul par repas et par groupe) */
-const GRP_LBL={soupe:'soupe',viande:'viande',feculent:'féculent',legume:'légume',choix:'au choix'};
+const GRP_LBL={soupe:'soupe',viande:'viande',feculent:'féculent',legume:'légume',dessert:'dessert',choix:'au choix'};
 const autoGrp=st=>{ const t=NT(st); if(isSoup(st)) return 'soupe'; if(/\bpain|baguette|biscotte|brioche/.test(t)||/fromage|compote|yaourt|dessert|liegeois|creme|mousse|flan/.test(t)) return '';
   if(/friand/.test(t)) return 'viande';
   if(['viande','charcut'].includes(st.cat)||/poulet|dinde|boeuf|steak|porc|veau|saucisse|jambon|cordon|escalope|nugget|burger|cuisse|lardon|poisson|saumon|thon/.test(t)) return 'viande';
@@ -1820,7 +1820,8 @@ const grpOf=(B,id)=>{ const st=S.stock.find(x=>x.id===id); if(!st) return ''; if
   return B===S.breakfast?'':autoGrp(st); };
 const altGroups=B=>{ const g={}; (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n) (g[n]=g[n]||[]).push(id); }); Object.keys(g).forEach(n=>{ if(g[n].length<2) delete g[n]; }); return g; };
 const altIds=B=>Object.values(altGroups(B)).flat();
-function altAlloc(B,m){ const res={}, miss={};
+function altAlloc(B,m){ const hk=['matin','midi','soir'].find(h=>habOf(h)===B); if(hk&&B.on) return planAlloc(B,hk);
+  const res={}, miss={};
   Object.entries(altGroups(B)).forEach(([n,ids])=>{ const cap={}; let left=m;
     ids.forEach(id=>{ const st=S.stock.find(x=>x.id===id); cap[id]=Math.floor(st.n/(takeOf(st,B,id)||1)); res[id]=0; });
     let open=ids.filter(id=>cap[id]>0);
@@ -1838,8 +1839,46 @@ const SOUP_D0=Math.floor(new Date('2026-12-07T12:00:00')/864e5);
 const CRU=/(^|[^a-z])(salade(?! de (fruit|pate|riz))|laitue|batavia|iceberg|mache|roquette)|tomate(?!.*(sauce|coulis|concentre|seche))|concombre/;
 const isCru=st=>!!st&&CRU.test(NT(st))&&!isSoup(st);
 const CRU_Q=(st,n)=>{ const t=NT(st); return /tomate/.test(t)?(n>1?1:2):/concombre/.test(t)?(n>1?0.25:0.5):(n>1?0.2:0.33); };
+/* Planning sans gaspillage, uniquement avec le stock (à partir d'aujourd'hui) :
+   jour après jour, chaque repas prend dans ce qui reste vraiment. On finit d'abord ce qui se garde le moins
+   (crudités, viande fraîche, produit déjà entamé), les surgelés et les sachets en dernier. Pas de produit à acheter. */
+function perishOf(st){ const t=NT(st); let p=isCru(st)||st.cat==='fruits'?5:/deshydrat/.test(t)?0:/friand|feuillete|nugget|cordon|burger|pane|crepe|surgel/.test(t)||st.cat==='surgele'?1:['viande','charcut'].includes(st.cat)?4:/yaourt|liegeois|mousse|creme dessert/.test(t)||st.cat==='laitier'?3:isSoup(st)?2:2;
+  if(!WEIGHT_U.includes(st.u)&&st.n>0&&st.n%1>0.01) p+=2; // déjà entamé : on le finit
+  return p; }
+function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
+  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,Object.entries(S.meals).filter(([w])=>w>=w0)]);
+  if(habPlan.key===key) return habPlan.v;
+  const rem={}, last={}, soup={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
+  const hz=Math.max(28,...H.map(k=>bfDays(k)));
+  for(let i=0;i<hz;i++){ const iso=addDays(t,i), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7, d0=Math.floor(dt/864e5); days[iso]={};
+    if(mealAwayDay(iso)) continue;
+    H.forEach(k=>{ const sl=W[di+'-'+k];
+      if(sl){ if(!sl.eaten) (sl.uses||[]).forEach(id=>{ const st=St(id); if(st) rem[id]-=takeOf(st,sl,id); }); return; }
+      const B=habOf(k); if(!B.on) return; const G=altGroups(B), inG=new Set(altIds(B)), P={};
+      P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
+      Object.entries(G).forEach(([gn,A])=>{ const opts=[];
+        const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
+        A.filter(id=>!cru.includes(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0; if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},per:perishOf(st),last:last[id]??-99,rem:rem[id]/q}); });
+        if(cru.length){ let set=cru.filter(id=>rem[id]>=CRU_Q(St(id),1)-1e-6);
+          set=set.filter(id=>rem[id]>=CRU_Q(St(id),set.length)-1e-6);
+          if(set.length) opts.push({ids:set,q:Object.fromEntries(set.map(id=>[id,CRU_Q(St(id),set.length)])),per:5,last:Math.max(...set.map(id=>last[id]??-99)),rem:9}); }
+        let o=null;
+        if(gn==='soupe'){ const blk=Math.floor((d0-SOUP_D0)/3), c=soup[k]; if(c&&c.blk===blk) o=opts.find(x=>x.ids[0]===c.id)||null; }
+        if(!o) o=opts.sort((a,b)=>b.per-a.per||a.last-b.last||b.rem-a.rem)[0]||null;
+        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; last[id]=i; }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; }
+        P[gn]=o&&{ids:o.ids,q:o.q}; });
+      days[iso][k]=P; }); }
+  habPlan.key=key; return habPlan.v=days; }
+function planAlloc(B,k){ const res={}, miss={}, D=habPlan(), G=altGroups(B), t=todayKey();
+  Object.entries(G).forEach(([n,ids])=>{ miss[n]=0; ids.forEach(id=>res[id]=0); });
+  for(let i=0;i<bfDays(k);i++){ const P=(D[addDays(t,i)]||{})[k]; if(!P) continue;
+    Object.keys(G).forEach(n=>{ const o=P[n]; if(!o){ miss[n]++; return; } o.ids.forEach(id=>{ const st=S.stock.find(x=>x.id===id), tk=takeOf(st,B,id)||1; res[id]+=o.q[id]/tk; }); }); }
+  return {res,miss}; }
 const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[], qx={}; let uses=[...(B.uses||[])];
-  Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, buy=(iso||todayKey())>=shopDayFrom(), pool=A.filter(id=>buy||S.stock.find(x=>x.id===id).n>0), L0=pool.length?pool:A;
+  const P=(iso||todayKey())>=todayKey()&&(habPlan()[iso||todayKey()]||{})[k];
+  if(P){ uses=uses.filter(id=>!(P.__out||[]).includes(id)); Object.entries(G).forEach(([gn,A])=>{ const o=P[gn]; uses=uses.filter(id=>!A.includes(id)||(o&&o.ids.includes(id))); if(o){ Object.assign(qx,o.q); picks.push([gn,o.ids.length>1?o.ids:o.ids[0]]); } else picks.push([gn,null]); }); }
+  else
+  Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L0=pool.length?pool:A;
     const cru=gn==='legume'?L0.filter(id=>isCru(S.stock.find(x=>x.id===id))):[], L=cru.length?[...L0.filter(id=>!cru.includes(id)),'__cru']:L0, at=((day%L.length)+L.length)%L.length, pick=L[at];
     if(pick==='__cru'){ // toutes les façons : seule, à deux, les trois
       const combos=[]; for(let m=1;m<(1<<cru.length);m++) combos.push(cru.filter((_,b)=>m&(1<<b)));
@@ -1847,8 +1886,9 @@ const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[], qx={
       uses=uses.filter(id=>!A.includes(id)||set.includes(id)); set.forEach(id=>qx[id]=CRU_Q(S.stock.find(x=>x.id===id),set.length)); picks.push([gn,set]); return; }
     uses=uses.filter(id=>!A.includes(id)||id===pick); picks.push([gn,pick]); });
   // le nom du produit du jour dans le texte : « Soupe (Velouté poireaux) + viande (Cordon bleu)… »
-  let text=B.text||''; picks.forEach(([gn,id])=>{ const L=[].concat(id).map(i=>S.stock.find(x=>x.id===i)).filter(Boolean), re={soupe:/soupe/i,viande:/viande/i,feculent:/féculent/i,legume:/légumes?/i}[gn];
-    if(L.length&&re&&re.test(text)) text=text.replace(re,m=>`${m} (${L.map(st=>shortName(st.text)).join(' + ')})`); });
+  let text=B.text||''; picks.forEach(([gn,id])=>{ const L=[].concat(id??[]).map(i=>S.stock.find(x=>x.id===i)).filter(Boolean), re={soupe:/soupe/i,viande:/viande/i,feculent:/féculent/i,legume:/légumes?|crudités/i,dessert:/dessert( plaisir)?( \([^)]*\))?/i}[gn];
+    if(!re) return; const nm=L.map(st=>shortName(st.text)).join(' ou ').replace(/ ou /g,' + ');
+    if(re.test(text)) text=text.replace(re,m=>{ const w=gn==='dessert'?'dessert':m; return L.length?`${w} (${nm})`:`${w} (plus en stock)`; }); else if(L.length) text+=` + ${nm}`; });
   return {text,uses,q:{...(B.q||{}),...qx},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
 const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)||WEIGHT_U.includes(s.u)?recoQty(s).n||1:0); // sans quantité écrite : la portion conseillée (1 bol de soupe = 0,3 brique)
@@ -2260,8 +2300,15 @@ function addLunchExtras(){ if(S.lunchExtras) return 0; S.lunchExtras=1; const B=
     let st=S.stock.find(x=>re.test(NT(x))&&!isSoup(x)); if(!st){ st={id:uid(),text,cat,n:0,u:'piece'}; S.stock.push(st); }
     if(!B.uses.includes(st.id)){ B.uses.push(st.id); B.q[st.id]=q; } B.altg[st.id]=g; });
   return 1; }
+function addLunchDessert(){ if(S.lunchDessert) return 0; S.lunchDessert=1; const B=habOf('midi'); if(!B.on) return 1;
+  B.uses=B.uses||[]; B.q=B.q||{}; B.altg=B.altg||{};
+  [['Liégeois chocolat',/^(?!.*mousse).*liegeois/],['Yaourt à la vanille',/yaourt.*vanille|vanille.*yaourt/]].forEach(([text,re])=>{
+    let st=S.stock.find(x=>re.test(NT(x))); if(!st){ st={id:uid(),text,cat:'laitier',n:0,u:'piece'}; S.stock.push(st); }
+    if(!B.uses.includes(st.id)) B.uses.push(st.id); B.q[st.id]=1; B.altg[st.id]='dessert'; });
+  if(/li[ée]geois|yaourt/i.test(B.text||'')) B.text=B.text.replace(/(un |le )?(li[ée]geois|yaourt)( (au )?(chocolat|vanille))?/i,'dessert'); else if(!/dessert/i.test(B.text||'')) B.text=(B.text||'').trim()+(B.text?' + ':'')+'dessert';
+  return 1; }
 function mealsHtml(){
-  eatPast(); carryAllSoups(); if(addLunchExtras()) save();
+  eatPast(); carryAllSoups(); if(addLunchExtras()|addLunchDessert()) save();
   if(!mealsHtml.fixed){ mealsHtml.fixed=1; let ch=repairCarried(); S.stock.forEach(st=>ch+=fixMealQ(st)); if(ch) save(); }
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
   const pastN=[...Array(7)].filter((_,i)=>addDays(wk,i)<today).length;
@@ -2333,7 +2380,7 @@ function habitHtml(k){
   return `<div class="card routine"><h2>${H.ico} ${H.nm}</h2><form data-bfform="${k}" class="promoform">
     <input data-k="text" value="${esc(B.text||'')}" placeholder="${H.ph}" autocomplete="off" style="flex:1 1 100%">
     ${opts.length?`<span class="sub" style="width:100%">Ce qu'il prend dans mon stock (0 = rien). Choisis <b>↻</b> pour des produits <b>à tour de rôle</b> (ex : 4 soupes, 3 viandes, 2 féculents) : le total est partagé sur la période, 1 seul par repas.</span>
-    ${opts.map(s=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><select data-bqgrp="${s.id}" title="Groupe à tour de rôle" style="flex:none;width:auto;max-width:110px">${[['','—'],['soupe','↻ soupe'],['viande','↻ viande'],['feculent','↻ féculent'],['legume','↻ légume'],['choix','↻ au choix']].map(([v,l])=>`<option value="${v}" ${grpOf(B,s.id)===v||(!(s.id in (B.altg||{}))&&!(B.uses||[]).includes(s.id)&&autoGrp(s)===v&&B!==S.breakfast)?'selected':''}>${l}</option>`).join('')}</select><input type="text" inputmode="decimal" data-bq="${s.id}" data-bqr="${recoQty(s).n}" value="${(B.uses||[]).includes(s.id)?useQ(B,s.id):0}" style="width:60px;flex:none"> <span>${esc(shortName(s.text))} <span class="sub">(${unitTxt(s.u,s.n)}) · 👉 conseil : <b>${esc(recoQty(s).txt)}</b>${recoQty(s).n!==1||WEIGHT_U.includes(s.u)?` = ${unitTxt(s.u,recoQty(s).n)}`:''}</span></span></label>`).join('')}`:'<p class="sub">Ton stock est vide : ajoute d\'abord tes produits dans « Mon stock ».</p>'}
+    ${opts.map(s=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><select data-bqgrp="${s.id}" title="Groupe à tour de rôle" style="flex:none;width:auto;max-width:110px">${[['','—'],['soupe','↻ soupe'],['viande','↻ viande'],['feculent','↻ féculent'],['legume','↻ légume'],['dessert','↻ dessert'],['choix','↻ au choix']].map(([v,l])=>`<option value="${v}" ${grpOf(B,s.id)===v||(!(s.id in (B.altg||{}))&&!(B.uses||[]).includes(s.id)&&autoGrp(s)===v&&B!==S.breakfast)?'selected':''}>${l}</option>`).join('')}</select><input type="text" inputmode="decimal" data-bq="${s.id}" data-bqr="${recoQty(s).n}" value="${(B.uses||[]).includes(s.id)?useQ(B,s.id):0}" style="width:60px;flex:none"> <span>${esc(shortName(s.text))} <span class="sub">(${unitTxt(s.u,s.n)}) · 👉 conseil : <b>${esc(recoQty(s).txt)}</b>${recoQty(s).n!==1||WEIGHT_U.includes(s.u)?` = ${unitTxt(s.u,recoQty(s).n)}`:''}</span></span></label>`).join('')}`:'<p class="sub">Ton stock est vide : ajoute d\'abord tes produits dans « Mon stock ».</p>'}
     ${(()=>{ const seen=new Set(), pend=S.shop.items.filter(x=>FOOD_CATS.includes(x.cat)&&!(x.price<0)&&!S.stock.some(y=>y.text===x.text)&&!seen.has(x.text)&&seen.add(x.text));
       return `<span class="sub" style="width:100%;margin-top:6px">➕ Pas encore en stock (de ma liste de courses) : mets une quantité pour l'ajouter, il sera réservé dès que tu l'auras acheté.</span>
       ${pend.map(x=>`<label class="sub" style="display:flex;gap:8px;align-items:center;width:100%"><input type="text" inputmode="decimal" data-bqnew="${esc(x.text)}" data-cat="${x.cat}" value="0" style="width:60px;flex:none"> <span>${esc(shortName(x.text))}</span></label>`).join('')}
