@@ -1838,7 +1838,9 @@ const SOUP_D0=Math.floor(new Date('2026-12-07T12:00:00')/864e5);
 // crudités (salade, tomates, concombre) : un seul tour « crudités », seules ou ensemble selon les jours
 const CRU=/(^|[^a-z])(salade(?! de (fruit|pate|riz))|laitue|batavia|iceberg|mache|roquette)|tomate(?!.*(sauce|coulis|concentre|seche))|concombre/;
 const isCru=st=>!!st&&CRU.test(NT(st))&&!isSoup(st);
-const CRU_Q=(st,n)=>{ const t=NT(st); return /tomate/.test(t)?(n>1?1:2):/concombre/.test(t)?(n>1?0.25:0.5):(n>1?0.2:0.33); };
+const CRU_Q=(st,n)=>{ const t=NT(st);
+  if(WEIGHT_U.includes(st.u)){ const g=/tomate|concombre/.test(t)?(n>1?80:150):(n>1?40:80); return st.u==='kg'?g/1000:g; } // en grammes : environ 150 à 200 g de crudités en tout
+  return /tomate/.test(t)?(n>1?1:2):/concombre/.test(t)?(n>1?0.25:0.5):(n>1?0.2:0.33); };
 /* Planning sans gaspillage, uniquement avec le stock (à partir d'aujourd'hui) :
    jour après jour, chaque repas prend dans ce qui reste vraiment. On finit d'abord ce qui se garde le moins
    (crudités, viande fraîche, produit déjà entamé), les surgelés et les sachets en dernier. Pas de produit à acheter. */
@@ -1859,9 +1861,9 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
       Object.entries(G).forEach(([gn,A])=>{ const opts=[];
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
         A.filter(id=>!cru.includes(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0; if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},per:perishOf(st),last:last[id]??-99,rem:rem[id]/q}); });
-        if(cru.length){ let set=cru.filter(id=>rem[id]>=CRU_Q(St(id),1)-1e-6);
-          set=set.filter(id=>rem[id]>=CRU_Q(St(id),set.length)-1e-6);
-          if(set.length) opts.push({ids:set,q:Object.fromEntries(set.map(id=>[id,CRU_Q(St(id),set.length)])),per:5,last:Math.max(...set.map(id=>last[id]??-99)),rem:9}); }
+        if(cru.length){ const set=cru.filter(id=>rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
+          const cq=id=>{ let q=CRU_Q(St(id),set.length); if(q>rem[id]) q=rem[id]; if(rem[id]-q<CRU_Q(St(id),2)*0.5) q=rem[id]; return Math.round(q*1000)/1000; }; // le petit reste, on le finit
+          if(set.length) opts.push({ids:set,q:Object.fromEntries(set.map(id=>[id,cq(id)])),per:5,last:Math.max(...set.map(id=>last[id]??-99)),rem:9}); }
         let o=null;
         if(gn==='soupe'){ const blk=Math.floor((d0-SOUP_D0)/3), c=soup[k]; if(c&&c.blk===blk) o=opts.find(x=>x.ids[0]===c.id)||null; }
         if(!o) o=opts.sort((a,b)=>b.per-a.per||a.last-b.last||b.rem-a.rem)[0]||null;
