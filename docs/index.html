@@ -1847,38 +1847,51 @@ const CRU_Q=(st,n)=>{ const t=NT(st);
 function perishOf(st){ const t=NT(st); let p=isCru(st)||st.cat==='fruits'?5:/deshydrat/.test(t)?0:/friand|feuillete|nugget|cordon|burger|pane|crepe|surgel/.test(t)||st.cat==='surgele'?1:['viande','charcut'].includes(st.cat)?4:/yaourt|liegeois|mousse|creme dessert/.test(t)||st.cat==='laitier'?3:isSoup(st)?2:2;
   if(!WEIGHT_U.includes(st.u)&&st.n>0&&st.n%1>0.01) p+=2; // déjà entamé : on le finit
   return p; }
+/* Groupes du planning : ceux du repas + les viandes et féculents de l'autre repas (midi ↔ soir) pour varier */
+function planGroups(k){ const B=habOf(k), g={}, own={};
+  (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n){ (g[n]=g[n]||[]).push(id); own[id]=B; } });
+  if(k!=='matin'){ const O=habOf(k==='midi'?'soir':'midi'); if(O.on) (O.uses||[]).forEach(id=>{ const n=grpOf(O,id); if(['viande','feculent'].includes(n)&&g[n]&&!g[n].includes(id)){ g[n].push(id); own[id]=O; } }); }
+  return {g,own}; }
 function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
   const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,Object.entries(S.meals).filter(([w])=>w>=w0)]);
   if(habPlan.key===key) return habPlan.v;
-  const rem={}, last={}, soup={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
+  const rem={}, last={}, soup={}, prevSet={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
+  // varier : un produit mangé hier (ou à l'autre repas du jour) passe après les autres ; avant-hier, un peu moins
+  const recent=(id,i)=>{ const d=i-(last[id]??-99); return d<=0?6:d===1?4:d===2?3:d===3?1.5:0; };
   for(let i=0;i<hz;i++){ const iso=addDays(t,i), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7, d0=Math.floor(dt/864e5); days[iso]={};
     if(mealAwayDay(iso)) continue;
     H.forEach(k=>{ const sl=W[di+'-'+k];
-      if(sl){ if(!sl.eaten) (sl.uses||[]).forEach(id=>{ const st=St(id); if(st) rem[id]-=takeOf(st,sl,id); }); return; }
-      const B=habOf(k); if(!B.on) return; const G=altGroups(B), inG=new Set(altIds(B)), P={};
+      if(sl){ if(!sl.eaten) (sl.uses||[]).forEach(id=>{ const st=St(id); if(st){ rem[id]-=takeOf(st,sl,id); last[id]=i; } }); return; }
+      const B=habOf(k); if(!B.on) return; const {g:G,own}=planGroups(k), inG=new Set(Object.values(G).flat()), P={};
       P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
       Object.entries(G).forEach(([gn,A])=>{ const opts=[];
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
-        A.filter(id=>!cru.includes(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0; if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},per:perishOf(st),last:last[id]??-99,rem:rem[id]/q}); });
-        if(cru.length){ const set=cru.filter(id=>rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
-          const cq=id=>{ let q=CRU_Q(St(id),set.length); if(q>rem[id]) q=rem[id]; if(rem[id]-q<CRU_Q(St(id),2)*0.5) q=rem[id]; return Math.round(q*1000)/1000; }; // le petit reste, on le finit
-          if(set.length) opts.push({ids:set,q:Object.fromEntries(set.map(id=>[id,cq(id)])),per:5,last:Math.max(...set.map(id=>last[id]??-99)),rem:9}); }
+        A.filter(id=>!cru.includes(id)&&St(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,own[id]||B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0;
+          if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)+(own[id]===B?0.5:0)-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
+        const av=cru.filter(id=>St(id)&&rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
+        if(av.length){ const pv=prevSet[k+gn]||[], pv2=prevSet[k+gn+'2']||[]; let best=null;
+          for(let m=1;m<(1<<av.length);m++){ const set=av.filter((_,b)=>m&(1<<b)), ov=set.filter(id=>pv.includes(id)).length, same=ov===set.length&&set.length===pv.length, same2=set.length===pv2.length&&set.every(id=>pv2.includes(id));
+            const cq=id=>{ let q=CRU_Q(St(id),set.length); if(q>rem[id]) q=rem[id]; if(rem[id]-q<CRU_Q(St(id),2)*0.5) q=rem[id]; return Math.round(q*1000)/1000; }; // le petit reste, on le finit
+            const o={ids:set,q:Object.fromEntries(set.map(id=>[id,cq(id)])),sc:5+0.5*set.length-2*ov-(same?3:0)-(same2?2.5:0)-Math.max(0,...set.map(id=>recent(id,i)))*0.5,last:set.reduce((a,id)=>a+(last[id]??-99),0)/set.length,rem:9,cru:1};
+            if(!best||o.sc>best.sc||(o.sc===best.sc&&o.last<best.last)) best=o; }
+          opts.push(best); }
         let o=null;
         if(gn==='soupe'){ const blk=Math.floor((d0-SOUP_D0)/3), c=soup[k]; if(c&&c.blk===blk) o=opts.find(x=>x.ids[0]===c.id)||null; }
-        if(!o) o=opts.sort((a,b)=>b.per-a.per||a.last-b.last||b.rem-a.rem)[0]||null;
-        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; last[id]=i; }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; }
+        if(!o) o=opts.sort((a,b)=>b.sc-a.sc||a.last-b.last||b.rem-a.rem)[0]||null;
+        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; last[id]=i; }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
         P[gn]=o&&{ids:o.ids,q:o.q}; });
       days[iso][k]=P; }); }
   habPlan.key=key; return habPlan.v=days; }
-function planAlloc(B,k){ const res={}, miss={}, D=habPlan(), G=altGroups(B), t=todayKey();
+function planAlloc(B,k){ const res={}, miss={}, D=habPlan(), G=planGroups(k).g, t=todayKey();
   Object.entries(G).forEach(([n,ids])=>{ miss[n]=0; ids.forEach(id=>res[id]=0); });
   for(let i=0;i<bfDays(k);i++){ const P=(D[addDays(t,i)]||{})[k]; if(!P) continue;
-    Object.keys(G).forEach(n=>{ const o=P[n]; if(!o){ miss[n]++; return; } o.ids.forEach(id=>{ const st=S.stock.find(x=>x.id===id), tk=takeOf(st,B,id)||1; res[id]+=o.q[id]/tk; }); }); }
+    Object.keys(G).forEach(n=>{ const o=P[n]; if(!o){ miss[n]++; return; } o.ids.forEach(id=>{ const st=S.stock.find(x=>x.id===id), tk=takeOf(st,B,id)||1; res[id]=(res[id]||0)+o.q[id]/tk; }); }); }
   return {res,miss}; }
 const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[], qx={}; let uses=[...(B.uses||[])];
   const P=(iso||todayKey())>=todayKey()&&(habPlan()[iso||todayKey()]||{})[k];
-  if(P){ uses=uses.filter(id=>!(P.__out||[]).includes(id)); Object.entries(G).forEach(([gn,A])=>{ const o=P[gn]; uses=uses.filter(id=>!A.includes(id)||(o&&o.ids.includes(id))); if(o){ Object.assign(qx,o.q); picks.push([gn,o.ids.length>1?o.ids:o.ids[0]]); } else picks.push([gn,null]); }); }
+  if(P){ const PG=planGroups(k).g, inG=new Set(Object.values(PG).flat()); uses=uses.filter(id=>!inG.has(id)&&!(P.__out||[]).includes(id));
+    Object.keys(PG).forEach(gn=>{ const o=P[gn]; if(o){ o.ids.forEach(id=>{ if(!uses.includes(id)) uses.push(id); }); Object.assign(qx,o.q); picks.push([gn,o.ids.length>1?o.ids:o.ids[0]]); } else picks.push([gn,null]); }); }
   else
   Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L0=pool.length?pool:A;
     const cru=gn==='legume'?L0.filter(id=>isCru(S.stock.find(x=>x.id===id))):[], L=cru.length?[...L0.filter(id=>!cru.includes(id)),'__cru']:L0, at=((day%L.length)+L.length)%L.length, pick=L[at];
@@ -1915,7 +1928,11 @@ function plannedInfo(id){ const st=S.stock.find(x=>x.id===id); if(!st) return {n
   const addP=(q,k)=>{ if(!(k>0)) return; n+=q*k; c+=k; per.push(q); };
   const today=todayKey();
   Object.entries(S.meals).forEach(([wk,w])=>Object.entries(w).forEach(([key,sl])=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)&&addDays(wk,+key.split('-')[0])>=today&&!mealAwayDay(addDays(wk,+key.split('-')[0]))) addP(takeOf(st,sl,id),1); }));
-  ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(B&&B.on&&(B.uses||[]).includes(id)){ if(altIds(B).includes(id)) addP(takeOf(st,B,id),altAlloc(B,bfMornings(k)).res[id]||0); else addP(takeOf(st,B,id),bfMornings(k)); } });
+  // repas habituels : ce que le planning prévoit vraiment, jour par jour
+  const D=habPlan(); ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(!B||!B.on) return; const PG=planGroups(k).g, inG=Object.values(PG).flat().includes(id), fixed=!inG&&(B.uses||[]).includes(id);
+    if(!inG&&!fixed) return;
+    for(let i=0;i<bfDays(k);i++){ const P=(D[addDays(today,i)]||{})[k]; if(!P) continue;
+      if(fixed) addP(takeOf(st,B,id),1); else Object.keys(PG).forEach(gn=>{ const o=P[gn]; if(o&&o.ids.includes(id)) addP(o.q[id],1); }); } });
   return {n:Math.round(n*1000)/1000,c,per}; }
 const availOf=s=>s.n-plannedOf(s.id);
 const mondayOf=d=>{ const x=new Date(d); x.setHours(12,0,0,0); x.setDate(x.getDate()-((x.getDay()+6)%7)); return x.toLocaleDateString('sv'); };
