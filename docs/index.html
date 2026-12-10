@@ -1859,10 +1859,15 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
   // varier : un produit mangé hier (ou à l'autre repas du jour) passe après les autres ; avant-hier, un peu moins
   const recent=(id,i)=>{ const d=i-(last[id]??-99); return d<=0?6:d===1?4:d===2?3:d===3?1.5:0; };
+  // ce que j'ai mangé ces derniers jours (repas validés ✓ ou notés) : le menu d'aujourd'hui part de là
+  for(let d=4;d>=1;d--){ const iso=addDays(t,-d), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7;
+    H.forEach(k=>{ const sl=W[di+'-'+k]; if(!sl) return; const ids=(sl.uses||[]).filter(id=>St(id)); ids.forEach(id=>last[id]=-d);
+      const cr=ids.filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } }); }
   for(let i=0;i<hz;i++){ const iso=addDays(t,i), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7, d0=Math.floor(dt/864e5); days[iso]={};
     if(mealAwayDay(iso)) continue;
     H.forEach(k=>{ const sl=W[di+'-'+k];
-      if(sl){ if(!sl.eaten) (sl.uses||[]).forEach(id=>{ const st=St(id); if(st){ rem[id]-=takeOf(st,sl,id); last[id]=i; } }); return; }
+      if(sl){ (sl.uses||[]).forEach(id=>{ const st=St(id); if(!st) return; if(!sl.eaten) rem[id]-=takeOf(st,sl,id); last[id]=i; });
+        const cr=(sl.uses||[]).filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } return; }
       const B=habOf(k); if(!B.on) return; const {g:G,own}=planGroups(k), inG=new Set(Object.values(G).flat()), P={};
       P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
       Object.entries(G).forEach(([gn,A])=>{ const opts=[];
