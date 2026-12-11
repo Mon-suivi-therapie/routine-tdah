@@ -1851,6 +1851,11 @@ const GOUT=[
   [/tikka|massala|masala|curry|korma/, m=>/(^|[^a-z])riz([^a-z]|$)/.test(m.t)||/aiguillette/.test(m.t), 'riz'],
   [/creme fraiche/, m=>/lentille|(^|[^a-z])riz([^a-z]|$)|(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette)/.test(m.t), ''],
   [/ketchup|mayo|moutarde/, m=>/nugget|burger|pane|batonnet|cordon|frite|saucisse|chipolata|merguez|steak/.test(m.t), '']];
+/* ce qui va bien ensemble : [viande, accompagnement] */
+const MEAT_PAIRS=[
+  [/aiguillette|poulet/, /(^|[^a-z])riz([^a-z]|$)/],
+  [/lardon/, /(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette|fusilli)|lentille|haricots? verts?/],
+  [/toulouse/, /puree|lentille/]];
 const BUTTER=/(^|[^a-z])beurre(?! (blanc|de cacahuete))|matiere grasse|margarine/;
 function goutFor(uses,iso,k){ const items=(uses||[]).map(id=>S.stock.find(x=>x.id===id)).filter(Boolean), m={t:items.map(NT).join(' | '),cru:items.some(isCru)}, out=[], d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+(k==='soir'?1:0);
   // la sauce crudités avec la salade, puis UNE seule sauce pour le plat (tikka avec riz + aiguillettes, sinon à tour de rôle)
@@ -1900,7 +1905,7 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
         A.filter(id=>!cru.includes(id)&&St(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,own[id]||B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0;
           // va bien ensemble : aiguillettes de poulet + riz (sauce tikka), sauce tomate → pâtes
-          const mt=mealIds.map(x=>NT(St(x))).join(' '), tt=NT(st), pair=gn==='feculent'&&/aiguillette|poulet/.test(mt)&&/(^|[^a-z])riz([^a-z]|$)/.test(tt)?4:0;
+          const mt=mealIds.map(x=>NT(St(x))).join(' '), tt=NT(st), rules=['feculent','legume'].includes(gn)?MEAT_PAIRS.filter(([a,b])=>a.test(mt)&&(gn==='feculent'?b.source.match(/riz|pates|puree|lentille/):b.source.match(/haricot/))):[], pair=!rules.length?0:rules.some(([a,b])=>b.test(tt))?5:gn==='feculent'?-8:0; // pas avec ce qui ne va pas avec la viande
           if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)*0.6+(own[id]===B?0.5:0)+pair-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
         const av=cru.filter(id=>St(id)&&rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
         if(av.length){ const pv=prevSet[k+gn]||[], pv2=prevSet[k+gn+'2']||[]; let best=null;
