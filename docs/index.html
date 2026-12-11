@@ -1850,7 +1850,11 @@ function perishOf(st){ const t=NT(st); let p=isCru(st)||st.cat==='fruits'?5:/des
 /* Groupes du planning : ceux du repas + les viandes et féculents de l'autre repas (midi ↔ soir) pour varier */
 function planGroups(k){ const B=habOf(k), g={}, own={};
   (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n){ (g[n]=g[n]||[]).push(id); own[id]=B; } });
-  if(k!=='matin'){ const O=habOf(k==='midi'?'soir':'midi'); if(O.on) (O.uses||[]).forEach(id=>{ const n=grpOf(O,id); if(['viande','feculent'].includes(n)&&g[n]&&!g[n].includes(id)){ g[n].push(id); own[id]=O; } }); }
+  if(k!=='matin'){ const O=habOf(k==='midi'?'soir':'midi'); if(O.on) (O.uses||[]).forEach(id=>{ const n=grpOf(O,id); if(['viande','feculent'].includes(n)&&g[n]&&!g[n].includes(id)){ g[n].push(id); own[id]=O; } });
+    // + tout ce qu'il y a dans mon stock du même genre (viandes, féculents, légumes, soupes le soir), même pas encore relié au repas
+    const bf=new Set(habOf('matin').uses||[]);
+    S.stock.forEach(st=>{ if(!(st.n>0)||bf.has(st.id)) return; const n=autoGrp(st); if(!n||!g[n]||g[n].includes(st.id)) return;
+      if(n==='soupe'&&k!=='soir') return; if(n==='legume'&&k==='soir'&&isCru(st)) return; if(NOT_MEAL_RE.test(st.text)) return; g[n].push(st.id); }); }
   return {g,own}; }
 function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
   const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,Object.entries(S.meals).filter(([w])=>w>=w0)]);
@@ -1858,33 +1862,34 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
   const rem={}, last={}, soup={}, prevSet={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
   // varier : un produit mangé hier (ou à l'autre repas du jour) passe après les autres ; avant-hier, un peu moins
-  const recent=(id,i)=>{ const d=i-(last[id]??-99); return d<=0?6:d===1?4:d===2?3:d===3?1.5:0; };
+  const hist={}, seen=(id,i)=>{ (hist[id]=hist[id]||[]).push(i); last[id]=i; };
+  const recent=(id,i)=>{ const d=i-(last[id]??-99), often=(hist[id]||[]).filter(x=>x>i-7).length; return (d<=0?20:d===1?10:d===2?8:d===3?6:d===4?4:d===5?2:0)+often*1.5; };
   // ce que j'ai mangé ces derniers jours (repas validés ✓ ou notés) : le menu d'aujourd'hui part de là
   for(let d=4;d>=1;d--){ const iso=addDays(t,-d), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7;
-    H.forEach(k=>{ const sl=W[di+'-'+k]; if(!sl) return; const ids=(sl.uses||[]).filter(id=>St(id)); ids.forEach(id=>last[id]=-d);
+    H.forEach(k=>{ const sl=W[di+'-'+k]; if(!sl) return; const ids=(sl.uses||[]).filter(id=>St(id)); ids.forEach(id=>seen(id,-d));
       const cr=ids.filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } }); }
   for(let i=0;i<hz;i++){ const iso=addDays(t,i), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7, d0=Math.floor(dt/864e5); days[iso]={};
     if(mealAwayDay(iso)) continue;
     H.forEach(k=>{ const sl=W[di+'-'+k];
-      if(sl){ (sl.uses||[]).forEach(id=>{ const st=St(id); if(!st) return; if(!sl.eaten) rem[id]-=takeOf(st,sl,id); last[id]=i; });
+      if(sl){ (sl.uses||[]).forEach(id=>{ const st=St(id); if(!st) return; if(!sl.eaten) rem[id]-=takeOf(st,sl,id); seen(id,i); });
         const cr=(sl.uses||[]).filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } return; }
       const B=habOf(k); if(!B.on) return; const {g:G,own}=planGroups(k), inG=new Set(Object.values(G).flat()), P={};
       P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
       Object.entries(G).forEach(([gn,A])=>{ const opts=[];
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
         A.filter(id=>!cru.includes(id)&&St(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,own[id]||B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0;
-          if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)+(own[id]===B?0.5:0)-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
+          if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)*0.6+(own[id]===B?0.5:0)-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
         const av=cru.filter(id=>St(id)&&rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
         if(av.length){ const pv=prevSet[k+gn]||[], pv2=prevSet[k+gn+'2']||[]; let best=null;
           for(let m=1;m<(1<<av.length);m++){ const set=av.filter((_,b)=>m&(1<<b)), ov=set.filter(id=>pv.includes(id)).length, same=ov===set.length&&set.length===pv.length, same2=set.length===pv2.length&&set.every(id=>pv2.includes(id));
             const cq=id=>{ let q=CRU_Q(St(id),set.length); if(q>rem[id]) q=rem[id]; if(rem[id]-q<CRU_Q(St(id),2)*0.5) q=rem[id]; return Math.round(q*1000)/1000; }; // le petit reste, on le finit
-            const o={ids:set,q:Object.fromEntries(set.map(id=>[id,cq(id)])),sc:5+0.5*set.length-2*ov-(same?3:0)-(same2?2.5:0)-Math.max(0,...set.map(id=>recent(id,i)))*0.5,last:set.reduce((a,id)=>a+(last[id]??-99),0)/set.length,rem:9,cru:1};
+            const o={ids:set,q:Object.fromEntries(set.map(id=>[id,cq(id)])),sc:3+0.5*set.length-2*ov-(same?3:0)-(same2?2.5:0)-Math.max(0,...set.map(id=>recent(id,i)))*0.3,last:set.reduce((a,id)=>a+(last[id]??-99),0)/set.length,rem:9,cru:1};
             if(!best||o.sc>best.sc||(o.sc===best.sc&&o.last<best.last)) best=o; }
           opts.push(best); }
         let o=null;
         if(gn==='soupe'){ const blk=Math.floor((d0-SOUP_D0)/3), c=soup[k]; if(c&&c.blk===blk) o=opts.find(x=>x.ids[0]===c.id)||null; }
         if(!o) o=opts.sort((a,b)=>b.sc-a.sc||a.last-b.last||b.rem-a.rem)[0]||null;
-        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; last[id]=i; }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
+        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; seen(id,i); }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
         P[gn]=o&&{ids:o.ids,q:o.q}; });
       days[iso][k]=P; }); }
   habPlan.key=key; return habPlan.v=days; }
