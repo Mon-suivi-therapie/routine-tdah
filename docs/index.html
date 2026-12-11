@@ -1857,7 +1857,7 @@ const MEAT_PAIRS=[
   [/lardon/, /(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette|fusilli)|lentille|haricots? verts?/],
   [/toulouse/, /puree|lentille/]];
 /* pas à ce repas-là */
-const NOT_AT={soir:/lardon/};
+const NOT_AT={soir:/lardon|toulouse/}; // pas de lardons ni de saucisse de Toulouse le soir
 const BUTTER=/(^|[^a-z])beurre(?! (blanc|de cacahuete))|matiere grasse|margarine/;
 function goutFor(uses,iso,k){ const items=(uses||[]).map(id=>S.stock.find(x=>x.id===id)).filter(Boolean), m={t:items.map(NT).join(' | '),cru:items.some(isCru)}, out=[], d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+(k==='soir'?1:0);
   // la sauce crudités avec la salade, puis UNE seule sauce pour le plat (tikka avec riz + aiguillettes, sinon à tour de rôle)
