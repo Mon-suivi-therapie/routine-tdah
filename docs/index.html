@@ -1815,7 +1815,7 @@ const isSauce=st=>{ const t=NT(st); return /sauce|ketchup|moutarde|mayo|pesto|co
 const autoGrp=st=>{ const t=NT(st); if(isSauce(st)) return ''; if(isSoup(st)) return 'soupe'; if(/\bpain|baguette|biscotte|brioche/.test(t)||/fromage|compote|yaourt|dessert|liegeois|creme|mousse|flan/.test(t)) return '';
   if(/friand/.test(t)) return 'viande';
   if(['viande','charcut'].includes(st.cat)||/poulet|dinde|boeuf|steak|porc|veau|saucisse|jambon|cordon|escalope|nugget|burger|cuisse|lardon|poisson|saumon|thon/.test(t)) return 'viande';
-  if(FGN.starch.test(t)&&!/crepe|quiche|pizza|lasagne|croque|galette|tarte/.test(t)) return 'feculent';
+  if((FGN.starch.test(t)||/(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette|fusilli|riz|lentilles?|semoule|quinoa|boulgour|ebly|puree)([^a-z]|$)/.test(t))&&!/crepe|quiche|pizza|lasagne|croque|galette|tarte|brisee|feuillet/.test(t)) return 'feculent';
   if(FGN.veg.test(t)||VEGX.test(t)||/macedoine|jardiniere|petits? pois/.test(t)) return 'legume'; return ''; };
 const grpOf=(B,id)=>{ const st=S.stock.find(x=>x.id===id); if(!st||isSauce(st)) return ''; if(B.altg&&id in B.altg) return B.altg[id];
   return B===S.breakfast?'':autoGrp(st); };
@@ -1842,6 +1842,24 @@ const isCru=st=>!!st&&CRU.test(NT(st))&&!isSoup(st)&&!isSauce(st);
 const CRU_Q=(st,n)=>{ const t=NT(st);
   if(WEIGHT_U.includes(st.u)){ const g=/tomate|concombre/.test(t)?(n>1?80:150):(n>1?40:80); return st.u==='kg'?g/1000:g; } // en grammes : environ 150 à 200 g de crudités en tout
   return /tomate/.test(t)?(n>1?1:2):/concombre/.test(t)?(n>1?0.25:0.5):(n>1?0.2:0.33); };
+/* Sauces qui vont avec l'assiette (pour le goût, pas une portion) + beurre avec tout
+   sauce crudités → salade/crudités · sauce tomate → pâtes · tikka massala → riz (+ aiguillettes de poulet)
+   crème fraîche → lentilles, riz ou pâtes · ketchup/mayo/moutarde → nuggets, burgers, pané, saucisses */
+const GOUT=[
+  [/vinaigrette|sauce (crudite|salade)/, m=>m.cru, 'crudités'],
+  [/(sauce|coulis|pulpe).*tomate|tomate.*(sauce|coulis)|bolognaise|arrabbiata|napolitaine/, m=>/(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette|fusilli)/.test(m.t), 'pâtes'],
+  [/tikka|massala|masala|curry|korma/, m=>/(^|[^a-z])riz([^a-z]|$)/.test(m.t)||/aiguillette/.test(m.t), 'riz'],
+  [/creme fraiche/, m=>/lentille|(^|[^a-z])riz([^a-z]|$)|(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette)/.test(m.t), ''],
+  [/ketchup|mayo|moutarde/, m=>/nugget|burger|pane|batonnet|cordon|frite|saucisse|chipolata|merguez|steak/.test(m.t), '']];
+const BUTTER=/(^|[^a-z])beurre(?! (blanc|de cacahuete))|matiere grasse|margarine/;
+function goutFor(uses,iso,k){ const items=(uses||[]).map(id=>S.stock.find(x=>x.id===id)).filter(Boolean), m={t:items.map(NT).join(' | '),cru:items.some(isCru)}, out=[], d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+(k==='soir'?1:0);
+  // la sauce crudités avec la salade, puis UNE seule sauce pour le plat (tikka avec riz + aiguillettes, sinon à tour de rôle)
+  const has=re=>S.stock.filter(x=>x.n>0&&re.test(NT(x))&&!/petit beurre|biscuit/.test(NT(x))), pick=L=>L[((d0%L.length)+L.length)%L.length];
+  if(GOUT[0][1](m)){ const L=has(GOUT[0][0]); if(L.length) out.push(shortName(pick(L).text)); }
+  const mains=GOUT.slice(1).filter(([re,ok])=>ok(m)).flatMap(([re])=>has(re)), tik=mains.find(x=>/tikka|massala|masala|curry|korma/.test(NT(x)));
+  const main=tik&&/aiguillette|poulet/.test(m.t)&&/(^|[^a-z])riz([^a-z]|$)/.test(m.t)?tik:mains.length?pick(mains):null; if(main) out.push(shortName(main.text));
+  const b=S.stock.find(x=>x.n>0&&BUTTER.test(NT(x))&&!/petit beurre|biscuit|sable/.test(NT(x))); if(b) out.push(shortName(b.text)); // beurre avec tout
+  return out; }
 /* Planning sans gaspillage, uniquement avec le stock (à partir d'aujourd'hui) :
    jour après jour, chaque repas prend dans ce qui reste vraiment. On finit d'abord ce qui se garde le moins
    (crudités, viande fraîche, produit déjà entamé), les surgelés et les sachets en dernier. Pas de produit à acheter. */
@@ -1853,7 +1871,8 @@ function planGroups(k){ const B=habOf(k), g={}, own={};
   (B.uses||[]).forEach(id=>{ const n=grpOf(B,id); if(n){ (g[n]=g[n]||[]).push(id); own[id]=B; } });
   if(k!=='matin'){ const O=habOf(k==='midi'?'soir':'midi'); if(O.on) (O.uses||[]).forEach(id=>{ const n=grpOf(O,id); if(['viande','feculent'].includes(n)&&g[n]&&!g[n].includes(id)){ g[n].push(id); own[id]=O; } });
     // + tout ce qu'il y a dans mon stock du même genre (viandes, féculents, légumes, soupes le soir), même pas encore relié au repas
-    const bf=new Set(habOf('matin').uses||[]);
+    const bf=new Set(habOf('matin').uses||[]), tx=B.text||'';
+    [['viande',/viande/i],['feculent',/féculent|feculent/i],['legume',/légume|legume|crudité/i]].forEach(([n,re])=>{ if(!g[n]&&re.test(tx)) g[n]=[]; });
     S.stock.forEach(st=>{ if(!(st.n>0)||bf.has(st.id)) return; const n=autoGrp(st); if(!n||!g[n]||g[n].includes(st.id)) return;
       if(n==='soupe'&&k!=='soir') return; if(n==='legume'&&k==='soir'&&isCru(st)) return; if(NOT_MEAL_RE.test(st.text)) return; g[n].push(st.id); }); }
   return {g,own}; }
@@ -1876,10 +1895,13 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         const cr=(sl.uses||[]).filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } return; }
       const B=habOf(k); if(!B.on) return; const {g:G,own}=planGroups(k), inG=new Set(Object.values(G).flat()), P={};
       P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; if(isSauce(st)){ P.__out.push(id); return; } const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
-      Object.entries(G).forEach(([gn,A])=>{ const opts=[];
+      const ORD=['soupe','viande','feculent','legume','dessert'], mealIds=[];
+      Object.entries(G).sort((a,b)=>(ORD.indexOf(a[0])+9)%99-(ORD.indexOf(b[0])+9)%99).forEach(([gn,A])=>{ const opts=[];
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
         A.filter(id=>!cru.includes(id)&&St(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,own[id]||B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0;
-          if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)*0.6+(own[id]===B?0.5:0)-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
+          // va bien ensemble : aiguillettes de poulet + riz (sauce tikka), sauce tomate → pâtes
+          const mt=mealIds.map(x=>NT(St(x))).join(' '), tt=NT(st), pair=gn==='feculent'&&/aiguillette|poulet/.test(mt)&&/(^|[^a-z])riz([^a-z]|$)/.test(tt)?4:0;
+          if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)*0.6+(own[id]===B?0.5:0)+pair-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
         const av=cru.filter(id=>St(id)&&rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
         if(av.length){ const pv=prevSet[k+gn]||[], pv2=prevSet[k+gn+'2']||[]; let best=null;
           for(let m=1;m<(1<<av.length);m++){ const set=av.filter((_,b)=>m&(1<<b)), ov=set.filter(id=>pv.includes(id)).length, same=ov===set.length&&set.length===pv.length, same2=set.length===pv2.length&&set.every(id=>pv2.includes(id));
@@ -1890,7 +1912,7 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         let o=null;
         if(gn==='soupe'){ const blk=Math.floor((d0-SOUP_D0)/3), c=soup[k]; if(c&&c.blk===blk) o=opts.find(x=>x.ids[0]===c.id)||null; }
         if(!o) o=opts.sort((a,b)=>b.sc-a.sc||a.last-b.last||b.rem-a.rem)[0]||null;
-        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; seen(id,i); }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
+        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; seen(id,i); mealIds.push(id); }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:Math.floor((d0-SOUP_D0)/3)}; if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
         P[gn]=o&&{ids:o.ids,q:o.q}; });
       days[iso][k]=P; }); }
   habPlan.key=key; return habPlan.v=days; }
@@ -1915,7 +1937,7 @@ const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[], qx={
   let text=B.text||''; picks.forEach(([gn,id])=>{ const L=[].concat(id??[]).map(i=>S.stock.find(x=>x.id===i)).filter(Boolean), re={soupe:/soupe/i,viande:/viande/i,feculent:/féculent/i,legume:/légumes?|crudités/i,dessert:/dessert( plaisir)?( \([^)]*\))?/i}[gn];
     if(!re) return; const nm=L.map(st=>shortName(st.text)).join(' ou ').replace(/ ou /g,' + ');
     if(re.test(text)) text=text.replace(re,m=>{ const w=gn==='dessert'?'dessert':m; return L.length?`${w} (${nm})`:`${w} (plus en stock)`; }); else if(L.length) text+=` + ${nm}`; });
-  if(k!=='matin'&&!/sauce/i.test(text)){ const sc=S.stock.filter(x=>x.n>0&&isSauce(x)&&!/vinaigrette/.test(NT(x))); if(sc.length){ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+(k==='soir'?1:0), x=sc[((d0%sc.length)+sc.length)%sc.length]; text+=` · 🥫 pour le goût : ${shortName(x.text)}`; } }
+  if(k!=='matin'){ const add=goutFor(uses,iso,k); if(add.length) text+=` · 🥫 pour le goût : ${add.join(' + ')}`; }
   return {text,uses,q:{...(B.q||{}),...qx},eaten:false}; };
 // quantité qu'un repas prend : celle écrite (ex. 2 œufs, 30 g de fromage), sinon 1 (rien pour kg/g/L sans quantité écrite)
 const takeOf=(s,sl,id)=>(sl.q&&+sl.q[id])||(perMeal(s)||WEIGHT_U.includes(s.u)?recoQty(s).n||1:0); // sans quantité écrite : la portion conseillée (1 bol de soupe = 0,3 brique)
