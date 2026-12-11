@@ -1856,6 +1856,8 @@ const MEAT_PAIRS=[
   [/aiguillette|poulet/, /(^|[^a-z])riz([^a-z]|$)/],
   [/lardon/, /(^|[^a-z])(pates|spaghetti|tagliatelle|penne|macaroni|coquillette|fusilli)|lentille|haricots? verts?/],
   [/toulouse/, /puree|lentille/]];
+/* pas à ce repas-là */
+const NOT_AT={soir:/lardon/};
 const BUTTER=/(^|[^a-z])beurre(?! (blanc|de cacahuete))|matiere grasse|margarine/;
 function goutFor(uses,iso,k){ const items=(uses||[]).map(id=>S.stock.find(x=>x.id===id)).filter(Boolean), m={t:items.map(NT).join(' | '),cru:items.some(isCru)}, out=[], d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5)+(k==='soir'?1:0);
   // la sauce crudités avec la salade, puis UNE seule sauce pour le plat (tikka avec riz + aiguillettes, sinon à tour de rôle)
@@ -1899,13 +1901,14 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
       if(sl){ (sl.uses||[]).forEach(id=>{ const st=St(id); if(!st) return; if(!sl.eaten) rem[id]-=takeOf(st,sl,id); seen(id,i); });
         const cr=(sl.uses||[]).filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } return; }
       const B=habOf(k); if(!B.on) return; const {g:G,own}=planGroups(k), inG=new Set(Object.values(G).flat()), P={};
-      P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; if(isSauce(st)){ P.__out.push(id); return; } const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
+      P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; if(isSauce(st)||(NOT_AT[k]&&NOT_AT[k].test(NT(st)))){ P.__out.push(id); return; } const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
       const ORD=['soupe','viande','feculent','legume','dessert'], mealIds=[];
       Object.entries(G).sort((a,b)=>(ORD.indexOf(a[0])+9)%99-(ORD.indexOf(b[0])+9)%99).forEach(([gn,A])=>{ const opts=[];
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
         A.filter(id=>!cru.includes(id)&&St(id)).forEach(id=>{ const st=St(id), q0=takeOf(st,own[id]||B,id)||1, q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0;
           // va bien ensemble : aiguillettes de poulet + riz (sauce tikka), sauce tomate → pâtes
           const mt=mealIds.map(x=>NT(St(x))).join(' '), tt=NT(st), rules=['feculent','legume'].includes(gn)?MEAT_PAIRS.filter(([a,b])=>a.test(mt)&&(gn==='feculent'?b.source.match(/riz|pates|puree|lentille/):b.source.match(/haricot/))):[], pair=!rules.length?0:rules.some(([a,b])=>b.test(tt))?5:gn==='feculent'?-8:0; // pas avec ce qui ne va pas avec la viande
+          if(NOT_AT[k]&&NOT_AT[k].test(tt)) return; // ex. pas de lardons le soir
           if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)*0.6+(own[id]===B?0.5:0)+pair-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
         const av=cru.filter(id=>St(id)&&rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
         if(av.length){ const pv=prevSet[k+gn]||[], pv2=prevSet[k+gn+'2']||[]; let best=null;
