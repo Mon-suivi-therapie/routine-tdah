@@ -1894,24 +1894,26 @@ function planGroups(k){ const B=habOf(k), g={}, own={};
       S.stock.forEach(st=>{ if(!(st.n>0)||bf.has(st.id)||autoGrp(st)!==n||NOT_MEAL_RE.test(st.text)) return; if(n!=='feculent'&&other.has(st.id)) return; g[n].push(st.id); }); }); }
   return {g,own}; }
 function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
-  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
+  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
   if(habPlan.key===key) return habPlan.v;
   const rem={}, last={}, soup={}, prevSet={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
   // varier : un produit mangé hier (ou à l'autre repas du jour) passe après les autres ; avant-hier, un peu moins
   const hist={}, seen=(id,i)=>{ (hist[id]=hist[id]||[]).push(i); last[id]=i; };
   const recent=(id,i)=>{ const d=i-(last[id]??-99), often=(hist[id]||[]).filter(x=>x>i-7).length; return (d<=0?20:d===1?10:d===2?8:d===3?6:d===4?4:d===5?2:0)+often*1.5; };
-  const blkOf=iso=>Math.floor((Math.floor(new Date(iso+'T12:00:00')/864e5)-SOUP_D0)/3);
+  // soupe : 3 vrais soirs d'affilée (comptés sur ce que j'ai mangé, pas sur le calendrier), puis une autre
+  const ate=(k,id)=>{ const c=soup[k]; soup[k]=c&&c.id===id?{id,run:c.run+1}:{id,run:1}; };
   // les 7 derniers jours : repas validés ✓ ou notés, sinon le menu qui était prévu (S.menuLog), même pas validé
   for(let d=7;d>=1;d--){ const iso=addDays(t,-d), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7; if(mealAwayDay(iso)) continue;
-    H.forEach(k=>{ const sl=W[di+'-'+k], lg=((S.menuLog||{})[iso]||{})[k], ids=(sl?sl.uses||[]:lg?Object.values(lg).flatMap(o=>o&&o.ids||[]):[]).filter(id=>St(id)); ids.forEach(id=>seen(id,-d));
-      const sp=ids.find(id=>isSoup(St(id))); if(sp) soup[k]={id:sp,blk:blkOf(iso)}; // la même soupe finit ses 3 soirs
+    H.forEach(k=>{ const sl=W[di+'-'+k], lg=((S.menuLog||{})[iso]||{})[k], ids=(sl?sl.uses||[]:lg?Object.values(lg).flatMap(o=>o&&o.ids||[]):[]).filter(id=>St(id)), told=k==='soir'&&(S.soupPast||{})[iso]; // soupe que j'ai dite moi-même pour ce soir-là
+      if(told&&St(told)){ ids.filter(id=>isSoup(St(id))).forEach(id=>ids.splice(ids.indexOf(id),1)); ids.push(told); }
+      ids.forEach(id=>seen(id,-d)); const sp=ids.find(id=>isSoup(St(id))); if(sp) ate(k,sp);
       const cr=ids.filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } }); }
   for(let i=0;i<hz;i++){ const iso=addDays(t,i), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7, d0=Math.floor(dt/864e5); days[iso]={};
     if(mealAwayDay(iso)) continue;
     H.forEach(k=>{ const sl=W[di+'-'+k];
       if(sl){ (sl.uses||[]).forEach(id=>{ const st=St(id); if(!st) return; if(!sl.eaten) rem[id]-=takeOf(st,sl,id); seen(id,i); });
-        const sp=(sl.uses||[]).find(id=>St(id)&&isSoup(St(id))); if(sp) soup[k]={id:sp,blk:blkOf(iso)};
+        const sp=(sl.uses||[]).find(id=>St(id)&&isSoup(St(id))); if(sp) ate(k,sp);
         const cr=(sl.uses||[]).filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } return; }
       const B=habOf(k); if(!B.on) return; const {g:G,own}=planGroups(k), inG=new Set(Object.values(G).flat()), P={};
       P.__out=[]; (B.uses||[]).filter(id=>!inG.has(id)).forEach(id=>{ const st=St(id); if(!st) return; if(isSauce(st)||(NOT_AT[k]&&NOT_AT[k].test(NT(st)))){ P.__out.push(id); return; } const q=takeOf(st,B,id); if(q>0&&rem[id]<q-1e-6){ P.__out.push(id); return; } rem[id]-=q; });
@@ -1937,9 +1939,9 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         if(rule&&gn==='feculent') only(x=>rule[1].test(x));
         if(rule&&gn==='legume'&&P.feculent&&P.feculent.none) only(x=>rule[2].test(x));
         let o=null;
-        if(gn==='soupe'){ const blk=Math.floor((d0-SOUP_D0)/3), c=soup[k]; if(c&&c.blk===blk) o=opts.find(x=>x.ids[0]===c.id)||null; }
+        if(gn==='soupe'&&soup[k]){ const c=soup[k]; if(c.run<3) o=opts.find(x=>x.ids[0]===c.id)||null; else { const L=opts.filter(x=>x.ids[0]!==c.id); if(L.length) opts=L; } }
         if(!o) o=opts.sort((a,b)=>b.sc-a.sc||a.last-b.last||b.rem-a.rem)[0]||null;
-        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; seen(id,i); mealIds.push(id); }); if(gn==='soupe') soup[k]={id:o.ids[0],blk:blkOf(iso)}; if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
+        if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; seen(id,i); mealIds.push(id); }); if(gn==='soupe') ate(k,o.ids[0]); if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
         P[gn]=o?{ids:o.ids,q:o.q}:null; });
       days[iso][k]=P; }); }
   habPlan.key=key; return habPlan.v=days; }
@@ -1948,6 +1950,7 @@ function logMenu(){ const D=habPlan(), t=todayKey(), L=S.menuLog||(S.menuLog={})
     if(JSON.stringify(L[iso]||{})!==JSON.stringify(v)){ L[iso]=v; ch=1; } }
   Object.keys(L).forEach(d=>{ if(d<addDays(t,-14)){ delete L[d]; ch=1; } }); return ch; }
 // une fois : pâtes, riz, lentilles… du midi à la quantité écrite (50 g), plus 100 g
+function soupTold(){ if(S.soupTold) return 0; const st=S.stock.find(x=>isSoup(x)&&/potiron/.test(NT(x))); if(!st) return 0; S.soupTold=1; S.soupPast=S.soupPast||{}; ['2026-12-11','2026-12-12','2026-12-13'].forEach(d=>S.soupPast[d]=st.id); return 1; }
 function fixDryQ(){ if(S.dryQ) return 0; S.dryQ=1; ['midi','soir'].forEach(k=>{ const B=habOf(k); (B.uses||[]).forEach(id=>{ const st=S.stock.find(x=>x.id===id); if(st&&isDry(st)&&grpOf(B,id)==='feculent') (B.q=B.q||{})[id]=dryQ(st,starchG(B)); }); }); return 1; }
 function planAlloc(B,k){ const res={}, miss={}, D=habPlan(), G=planGroups(k).g, t=todayKey();
   Object.entries(G).forEach(([n,ids])=>{ miss[n]=0; ids.forEach(id=>res[id]=0); });
@@ -2398,7 +2401,7 @@ function addLunchDessert(){ if(S.lunchDessert) return 0; S.lunchDessert=1; const
   if(/li[ée]geois|yaourt/i.test(B.text||'')) B.text=B.text.replace(/(un |le )?(li[ée]geois|yaourt)( (au )?(chocolat|vanille))?/i,'dessert'); else if(!/dessert/i.test(B.text||'')) B.text=(B.text||'').trim()+(B.text?' + ':'')+'dessert';
   return 1; }
 function mealsHtml(){
-  eatPast(); carryAllSoups(); if(addLunchExtras()|addLunchDessert()|fixDryQ()) save();
+  eatPast(); carryAllSoups(); if(addLunchExtras()|addLunchDessert()|fixDryQ()|soupTold()) save();
   if(!mealsHtml.fixed){ mealsHtml.fixed=1; let ch=repairCarried(); S.stock.forEach(st=>ch+=fixMealQ(st)); if(ch) save(); }
   bfLink(); const stockH=stockHtml(); if(logMenu()) save(); // après les réparations : c'est bien le menu affiché qui est gardé en mémoire
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
