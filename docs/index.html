@@ -1894,7 +1894,7 @@ function planGroups(k){ const B=habOf(k), g={}, own={};
       S.stock.forEach(st=>{ if(!(st.n>0)||bf.has(st.id)||autoGrp(st)!==n||NOT_MEAL_RE.test(st.text)) return; if(n!=='feculent'&&other.has(st.id)) return; g[n].push(st.id); }); }); }
   return {g,own}; }
 function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
-  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
+  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,habPlan.ban||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
   if(habPlan.key===key) return habPlan.v;
   const rem={}, last={}, soup={}, prevSet={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
@@ -1929,7 +1929,8 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
           if(rem[id]>=q0-1e-6) opts.push({ids:[id],q:{[id]:q},sc:perishOf(st)*0.6-recent(id,i),last:last[id]??-99,rem:rem[id]/q}); });
         const av=cru.filter(id=>St(id)&&rem[id]>=CRU_Q(St(id),2)*0.5-1e-6);
         if(av.length){ const pv=prevSet[k+gn]||[], pv2=prevSet[k+gn+'2']||[]; let best=null;
-          for(let m=1;m<(1<<av.length);m++){ const set=av.filter((_,b)=>m&(1<<b)), ov=set.filter(id=>pv.includes(id)).length, same=ov===set.length&&set.length===pv.length, same2=set.length===pv2.length&&set.every(id=>pv2.includes(id));
+          for(let m=1;m<(1<<av.length);m++){ const set=av.filter((_,b)=>m&(1<<b)); if(set.length>1) continue; // un seul légume : une salade OU une purée, pas plusieurs
+            const ov=set.filter(id=>pv.includes(id)).length, same=ov===set.length&&set.length===pv.length, same2=set.length===pv2.length&&set.every(id=>pv2.includes(id));
             const cq=id=>{ let q=CRU_Q(St(id),set.length); if(q>rem[id]) q=rem[id]; if(rem[id]-q<CRU_Q(St(id),2)*0.5) q=rem[id]; return Math.round(q*1000)/1000; }; // le petit reste, on le finit
             const o={ids:set,q:Object.fromEntries(set.map(id=>[id,cq(id)])),sc:3+0.5*set.length-2*ov-(same?3:0)-(same2?2.5:0)-Math.max(0,...set.map(id=>recent(id,i)))*0.3,last:set.reduce((a,id)=>a+(last[id]??-99),0)/set.length,rem:9,cru:1};
             if(!best||o.sc>best.sc||(o.sc===best.sc&&o.last<best.last)) best=o; }
@@ -1938,6 +1939,7 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         if(gn==='viande') only(x=>{ const r=MEAT_PAIRS.find(([a])=>a.test(x)); return !r||can('feculent',r[1])||can('legume',r[2]); }); // une viande sans son accompagnement en stock attend
         if(rule&&gn==='feculent') only(x=>rule[1].test(x));
         if(rule&&gn==='legume'&&P.feculent&&P.feculent.none) only(x=>rule[2].test(x));
+        const bn=habPlan.ban; if(gn==='viande'&&bn&&bn.iso===iso&&bn.k===k) opts=opts.filter(o=>!o.ids.some(id=>bn.ids.includes(id))); // 💡 : une autre viande
         let o=null;
         if(gn==='soupe'&&soup[k]){ const c=soup[k]; if(c.run<3) o=opts.find(x=>x.ids[0]===c.id)||null; else { const L=opts.filter(x=>x.ids[0]!==c.id); if(L.length) opts=L; } }
         if(!o) o=opts.sort((a,b)=>b.sc-a.sc||a.last-b.last||b.rem-a.rem)[0]||null;
@@ -1965,7 +1967,7 @@ const bfSlot=(k='matin',iso)=>{ const B=habOf(k), G=altGroups(B), picks=[], qx={
   Object.entries(G).forEach(([gn,A],gi)=>{ const d0=Math.floor(new Date((iso||todayKey())+'T12:00:00')/864e5), day=(gn==='soupe'?Math.floor((d0-SOUP_D0)/3):d0)+gi, pool=A.filter(id=>S.stock.find(x=>x.id===id).n>0), L0=pool.length?pool:A;
     const cru=gn==='legume'?L0.filter(id=>isCru(S.stock.find(x=>x.id===id))):[], L=cru.length?[...L0.filter(id=>!cru.includes(id)),'__cru']:L0, at=((day%L.length)+L.length)%L.length, pick=L[at];
     if(pick==='__cru'){ // toutes les façons : seule, à deux, les trois
-      const combos=[]; for(let m=1;m<(1<<cru.length);m++) combos.push(cru.filter((_,b)=>m&(1<<b)));
+      const combos=[]; cru.forEach(id=>combos.push([id])); // un seul légume à la fois
       combos.sort((a,b)=>a.length-b.length); const tour=Math.floor(day/L.length), set=combos[((tour%combos.length)+combos.length)%combos.length];
       uses=uses.filter(id=>!A.includes(id)||set.includes(id)); set.forEach(id=>qx[id]=CRU_Q(S.stock.find(x=>x.id===id),set.length)); picks.push([gn,set]); return; }
     uses=uses.filter(id=>!A.includes(id)||id===pick); picks.push([gn,pick]); });
@@ -2306,7 +2308,18 @@ function recentIds(key){
   skip.forEach(id=>ids.delete(id));
   return {ids,words};
 }
+// 💡 sur un repas habituel : d'autres menus qui suivent les mêmes règles (une autre viande à chaque idée)
+function habAlts(slot,key){ const wk=S.shop.week, iso=addDays(wk,+String(key).split('-')[0]);
+  if(slot==='matin'||iso<todayKey()||!habOf(slot).on) return null;
+  const W=S.meals[wk]||{}, cur=W[key], out=[], ban=[], sig=x=>[...(x.uses||[])].sort().join(',');
+  if(cur&&cur.eaten) return null; if(cur) delete W[key];
+  try{ const now=cur?sig(cur):null;
+    for(let n=0;n<8&&out.length<5;n++){ habPlan.ban={iso,k:slot,ids:ban.slice()}; const P=(habPlan()[iso]||{})[slot], m=P&&P.viande; if(!m) break;
+      const sl=bfSlot(slot,iso), x={text:sl.text,uses:[...(sl.uses||[])],q:{...(sl.q||{})},hab:1}; if((n||cur)&&sig(x)!==now) out.push(x); ban.push(...m.ids); } }
+  finally{ habPlan.ban=null; if(cur) W[key]=cur; habPlan.key=null; }
+  return out; }
 function ideaList(slot,n,key){
+  const H=key&&habAlts(slot,key); if(H&&H.length) return H.slice(0,n);
   const cur=key&&(S.meals[S.shop.week]||{})[key];
   ideaForce=cur&&cur.carry?(cur.uses||[]).map(id=>S.stock.find(s=>s.id===id)).find(s=>s&&isSoup(s))||null:null;
   try{ return ideaList0(slot,n,key); } finally { ideaForce=null; }
@@ -2332,7 +2345,7 @@ function ideaPickHtml(slot){
         if(x.q&&x.q[s.id]<r.n){ const k=x.q[s.id]/r.n, m=t.match(/(\d+)\s*g/);
           o=m?'petite part : '+t.replace(/≈?\s*\d+\s*g/,'≈ '+Math.max(5,Math.round(+m[1]*k/5)*5)+' g').replace(/\s*\([^)]*assiette\)/,'')+(k<.7&&k>.5&&slot==='soir'?' (le pain compte déjà)':''):'petite part : la moitié de '+t; }
         return o+(SAUCE.test(NT(s))?', facultatif':''); };
-      const body=x.courses?x.courses.map(([l,ids])=>{ const a=ids.map(id=>S.stock.find(s=>s.id===id)).filter(Boolean);
+      const body=x.hab?`<b>${esc(x.text)}</b><br><span class="sub">${used.map(s=>esc(qtyLabel(s,takeOf(s,x,s.id))+' '+shortName(s.text))).join(' · ')}</span>`:x.courses?x.courses.map(([l,ids])=>{ const a=ids.map(id=>S.stock.find(s=>s.id===id)).filter(Boolean);
           return `<span class="ideacourse"><b>${esc(l)} :</b> ${a.map(s=>`${esc(shortName(s.text))} <span class="sub">(${esc(qt(s))})</span>`).join(' + ')}</span>`; }).join('')
         :`<b>${esc(used.length?used.map(s=>shortName(s.text)).join(' + '):x.text)}</b>${used.length?`<br><span class="sub">${used.map(s=>`${esc(shortName(s.text))} : ${esc(qt(s))}`).join(' · ')}</span>`:''}`;
       return `<button type="button" class="ideaopt" data-ipick="${i}"><span class="ideanum">${i+1}</span><span style="flex:1;min-width:0;text-align:left">${body}${S.health.on&&balanceOf(x,slot).ok?' <span class="sub">· ⚖️ équilibré</span>':''}</span></button>`; }).join('')}
