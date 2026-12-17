@@ -1894,7 +1894,7 @@ function planGroups(k){ const B=habOf(k), g={}, own={};
       S.stock.forEach(st=>{ if(!(st.n>0)||bf.has(st.id)||autoGrp(st)!==n||NOT_MEAL_RE.test(st.text)) return; if(n!=='feculent'&&other.has(st.id)) return; g[n].push(st.id); }); }); }
   return {g,own}; }
 function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
-  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,habPlan.ban||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
+  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,habPlan.ban||0,habPlan.fix||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
   if(habPlan.key===key) return habPlan.v;
   const rem={}, last={}, soup={}, prevSet={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
@@ -1921,7 +1921,8 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
       Object.entries(G).sort((a,b)=>(ORD.indexOf(a[0])+9)%99-(ORD.indexOf(b[0])+9)%99).forEach(([gn,A])=>{ let opts=[];
         const mt=mealIds.map(x=>NT(St(x))).join(' '), rule=MEAT_PAIRS.find(([a])=>a.test(mt)), qOf=id=>{ const st=St(id); return gn==='feculent'&&isDry(st)?dryQ(st,starchG(B)):own[id]?takeOf(st,own[id],id)||1:recoQty(st).n||1; };
         const can=(n,re)=>!!re&&(G[n]||[]).some(id=>St(id)&&re.test(NT(St(id)))&&rem[id]>1e-6&&rem[id]>=(n==='feculent'&&isDry(St(id))?dryQ(St(id),starchG(B)):own[id]?takeOf(St(id),own[id],id)||1:recoQty(St(id)).n||1)-1e-6);
-        if(gn==='feculent'&&(noStarch(k,mt)||(rule&&can('legume',rule[2])&&(!can('feculent',rule[1])||A.filter(id=>St(id)&&rule[1].test(NT(St(id)))&&rem[id]>=qOf(id)-1e-6).every(id=>i-(last[id]??-99)<6))))){ P[gn]={ids:[],q:{},none:1}; return; } // plat complet, ou le légume remplace le féculent
+        const fx=habPlan.fix&&habPlan.fix.iso===iso&&habPlan.fix.k===k?habPlan.fix:null;
+        if(gn==='feculent'&&(noStarch(k,mt)||(!(fx&&fx.gn==='feculent')&&rule&&can('legume',rule[2])&&(!can('feculent',rule[1])||A.filter(id=>St(id)&&rule[1].test(NT(St(id)))&&rem[id]>=qOf(id)-1e-6).every(id=>i-(last[id]??-99)<6))))){ P[gn]={ids:[],q:{},none:1}; return; } // plat complet, ou le légume remplace le féculent
         const cru=gn==='legume'?A.filter(id=>isCru(St(id))):[];
         A.filter(id=>!cru.includes(id)&&St(id)).forEach(id=>{ const st=St(id), q0=qOf(id), q=gn==='soupe'&&rem[id]-q0<q0*0.5&&rem[id]>=q0-1e-6?Math.round(rem[id]*100)/100:q0;
           const tt=NT(st);
@@ -1943,6 +1944,13 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         const bn=habPlan.ban; if(gn==='viande'&&bn&&bn.iso===iso&&bn.k===k) opts=opts.filter(o=>!o.ids.some(id=>bn.ids.includes(id))); // 💡 : une autre viande
         let o=null;
         if(gn==='soupe'&&soup[k]){ const c=soup[k]; if(c.run<3) o=opts.find(x=>x.ids[0]===c.id)||null; else { const L=opts.filter(x=>x.ids[0]!==c.id); if(L.length) opts=L; } }
+        if(fx){ // 🔁 : je change un seul aliment, le reste du repas ne bouge pas (sauf si une règle l'oblige)
+          const okI=id=>{ const st=St(id), t=st?NT(st):''; if(!st||!(rem[id]>1e-6)||(NOT_AT[k]&&NOT_AT[k].test(t))) return false;
+            if(gn==='feculent'&&rule&&!rule[1].test(t)) return false; if(gn==='legume'&&rule&&P.feculent&&P.feculent.none&&!rule[2].test(t)) return false;
+            if(gn==='viande'){ const r=MEAT_PAIRS.find(([a])=>a.test(t)); if(r&&!can('feculent',r[1])&&!can('legume',r[2])) return false; } return true; };
+          const mk=(ids,sw)=>({ids,q:Object.fromEntries(ids.map(id=>[id,sw?(gn==='legume'&&isCru(St(id))?Math.min(CRU_Q(St(id),1),rem[id]):qOf(id)):(fx.q[id]||qOf(id))]))});
+          if(gn===fx.gn){ if(okI(fx.to)) o=mk([fx.to],1); }
+          else { const c=fx.cur[gn]; if(c&&c.length&&c.every(okI)) o=mk(c,0); } }
         if(!o) o=opts.sort((a,b)=>b.sc-a.sc||a.last-b.last||b.rem-a.rem)[0]||null;
         if(o){ o.ids.forEach(id=>{ rem[id]-=o.q[id]; seen(id,i); mealIds.push(id); }); if(gn==='soupe') ate(k,o.ids[0]); if(o.cru){ prevSet[k+gn+'2']=prevSet[k+gn]||[]; prevSet[k+gn]=o.ids; } }
         P[gn]=o?{ids:o.ids,q:o.q}:null; });
@@ -2319,6 +2327,24 @@ function habAlts(slot,key){ const wk=S.shop.week, iso=addDays(wk,+String(key).sp
       const sl=bfSlot(slot,iso), x={text:sl.text,uses:[...(sl.uses||[])],q:{...(sl.q||{})},hab:1}; if((n||cur)&&sig(x)!==now) out.push(x); ban.push(...m.ids); } }
   finally{ habPlan.ban=null; if(cur) W[key]=cur; habPlan.key=null; }
   return out; }
+// 🔁 : pour chaque partie du repas, les autres aliments possibles (avec mon stock et mes règles)
+const SWAP_L={soupe:'🥣 Soupe',viande:'🍗 Viande',feculent:'🌾 Féculent',legume:'🥦 Légume',dessert:'🍮 Dessert'};
+function swapOpts(slot,key){ const wk=S.shop.week, iso=addDays(wk,+String(key).split('-')[0]);
+  if(slot==='matin'||iso<todayKey()||!habOf(slot).on) return null;
+  const W=S.meals[wk]||{}, cur0=W[key], sl=cur0||bfSlot(slot,iso), G=planGroups(slot).g, St=id=>S.stock.find(x=>x.id===id), out=[];
+  if(sl.eaten) return null; const cur={}; Object.entries(G).forEach(([gn,A])=>{ cur[gn]=(sl.uses||[]).filter(id=>A.includes(id)); });
+  if(cur0) delete W[key];
+  try{ Object.keys(SWAP_L).filter(gn=>G[gn]).forEach(gn=>{ const alts=[];
+      G[gn].filter(id=>!cur[gn].includes(id)&&St(id)&&St(id).n>0).forEach(id=>{ habPlan.fix={iso,k:slot,gn,to:id,cur,q:sl.q||{}};
+        const P=(habPlan()[iso]||{})[slot]; if(!(P&&P[gn]&&P[gn].ids.includes(id))) return;
+        const x=bfSlot(slot,iso); alts.push({id,name:shortName(St(id).text),slot:{text:x.text,uses:[...(x.uses||[])],q:{...(x.q||{})},eaten:false}}); });
+      if(cur[gn].length||alts.length) out.push({gn,cur:cur[gn].map(id=>shortName(St(id).text)).join(' + ')||'rien',alts}); }); }
+  finally{ habPlan.fix=null; habPlan.key=null; if(cur0) W[key]=cur0; }
+  return out; }
+let swapOpen=null; // {wk,key,list}
+function swapHtml(){ const L=swapOpen.list;
+  return `<div class="ideapick"><b class="sub">🔁 Change un seul aliment :</b>${L.map((g,gi)=>`<div class="sub" style="margin-top:4px"><b>${SWAP_L[g.gn]} : ${esc(g.cur)}</b> → ${g.alts.length?g.alts.map((a,ai)=>`<button type="button" class="ghost" style="margin:2px" data-swapto="${gi}|${ai}">${esc(a.name)}</button>`).join(''):'<i>pas d\'autre choix avec ton stock et tes règles</i>'}</div>`).join('')}
+    <div class="row" style="justify-content:flex-start;margin:4px 0 0"><button type="button" class="ghost" data-swapclose="1">Annuler</button></div></div>`; }
 function ideaList(slot,n,key){
   const H=key&&habAlts(slot,key); if(H&&H.length) return H.slice(0,n);
   const cur=key&&(S.meals[S.shop.week]||{})[key];
@@ -2433,10 +2459,10 @@ function mealsHtml(){
         const chips=used.map(s=>`<span class="chip">${s.n<=0&&!sl.eaten?'🛒':'🥫'} ${esc(qtyLabel(s,takeOf(s,sl,s.id)))} ${esc(shortName(s.text))}${s.n<=0&&!sl.eaten?' · à acheter':''}</span>`).join(' ');
         return `<div class="meal ${sl.eaten?'eaten':''}"><span class="mlabel">${l}</span>
           <span class="mtext">${has?`${esc(sl.text||'')}${chips?`<span class="chips" style="margin:4px 0 0">${chips}</span>`:''}${S.health.on?balanceHtml(sl,k,key):''}`:'<span class="sub">—</span>'}</span>
-          <span class="mbtn">${has?`<button class="ghost" data-meaten="${key}" title="${sl.eaten?(sl.auto?'Retiré du stock tout seul (jour passé). Touche si tu ne l\'as pas mangé : remet le stock':'Pas encore mangé : remet le stock'):'Mangé : je valide, ça retire du stock'}">${sl.eaten?'↺':'✓'}</button>`:''}${sl.eaten?'':`<button class="ghost ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?'on':''}" data-midea="${key}" title="Des idées avec mon stock : je choisis">💡</button>`}
+          <span class="mbtn">${has?`<button class="ghost" data-meaten="${key}" title="${sl.eaten?(sl.auto?'Retiré du stock tout seul (jour passé). Touche si tu ne l\'as pas mangé : remet le stock':'Pas encore mangé : remet le stock'):'Mangé : je valide, ça retire du stock'}">${sl.eaten?'↺':'✓'}</button>`:''}${sl.eaten?'':`<button class="ghost ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?'on':''}" data-midea="${key}" title="Des idées avec mon stock : je choisis">💡</button>${k!=='matin'&&habOf(k).on&&iso>=todayKey()?`<button class="ghost ${swapOpen&&swapOpen.wk===wk&&swapOpen.key===key?'on':''}" data-mswap="${key}" title="Changer un seul aliment">🔁</button>`:''}`}
           ${(()=>{ const rf=has&&recipeRefFor(sl.text); return rf?`<button class="ghost" data-recopen="${rf}|${wk}|${key}" title="Voir la recette">📖</button>`:''; })()}
           <button class="ghost" data-medit="${key}" aria-label="Modifier ce repas">✏️</button></span>
-          ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?ideaPickHtml(k):''}${open?mealForm(key,sl,!!W[key]&&habOf(k).on):''}${recOpen&&recOpen.endsWith('|'+wk+'|'+key)?recipeHtml(recOpen.split('|')[0]):''}</div>`; }).join('')}</div>`; }).join('');
+          ${ideaPick&&ideaPick.wk===wk&&ideaPick.key===key?ideaPickHtml(k):''}${swapOpen&&swapOpen.wk===wk&&swapOpen.key===key?swapHtml():''}${open?mealForm(key,sl,!!W[key]&&habOf(k).on):''}${recOpen&&recOpen.endsWith('|'+wk+'|'+key)?recipeHtml(recOpen.split('|')[0]):''}</div>`; }).join('')}</div>`; }).join('');
   return `<div class="card"><div class="row monthnav" style="margin:0"><button class="ghost" data-mwk="-7" aria-label="Semaine précédente">◀</button><b>🍽️ Semaine du ${new Date(wk+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}</b><button class="ghost" data-mwk="7" aria-label="Semaine suivante">▶</button></div>
     <p class="sub">Prévois tes repas avec ce que tu as déjà. 💡 propose une idée avec ton stock, ✓ quand c'est mangé (ça retire du stock).</p></div>
     ${awayCalHtml()}${healthHtml(W)}${habitHtml('matin')}${habitHtml('midi')}${habitHtml('soir')}${pastN?`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><button class="ghost" data-showpast="1">${showPast?'🙈 Cacher':'👁 Voir'} les jours passés (${pastN})</button><span class="sub">${toCheck?`⚠️ <b>${toCheck} repas pas encore validé${toCheck>1?'s':''}</b> : touche ✓ si tu l’as mangé, ça retire du stock.`:'Le stock ne baisse que quand tu valides un repas avec ✓.'}</span></div>`:''}${days}${stockH}`;
@@ -2735,13 +2761,17 @@ Pense à mettre le prix avec ✏️.`:'Tout est déjà dans ta liste. 🙂'); re
     if(ideaPick&&ideaPick.wk===wk0&&ideaPick.key===d.midea){ ideaPick=null; renderShop(); return; }
     if(!idea&&sl0==='midi') return alert('Ton stock est vide pour un déjeuner. Ajoute ce que tu as dans « Mon stock » (ou coche tes courses puis « Retirer les articles pris »).');
     if(!idea) return alert('Ton stock est vide (ou tout est déjà prévu). Coche tes courses puis « Retirer les articles pris », ou ajoute ce que tu as dans « Mon stock ».');
-    ideaPick={wk:wk0,key:d.midea,list}; mealOpen=null; renderShop(); return; }
+    ideaPick={wk:wk0,key:d.midea,list}; swapOpen=null; mealOpen=null; renderShop(); return; }
   if(d.ipick!=null&&ideaPick){ const k=ideaPick.key, cur=W()[k], pick={...ideaPick.list[+d.ipick]};
     if(cur&&cur.carry&&(pick.uses||[]).some(id=>(cur.uses||[]).includes(id))) pick.carry=true;
     W()[k]=pick; ideaPick=null; const nc=carrySoup(S.shop.week,k); save(); renderShop(); if(nc) pop('🥣'); return; }
   if(d.imore&&ideaPick){ const sl0=ideaPick.key.split('-')[1], old=new Set(ideaPick.list.map(x=>[...(x.uses||[])].sort().join(',')||x.text));
     const fresh=ideaList(sl0,12,ideaPick.key).filter(x=>!old.has([...(x.uses||[])].sort().join(',')||x.text)); ideaPick.list=(fresh.length?fresh:ideaList(sl0,4,ideaPick.key)).slice(0,4); renderShop(); return; }
   if(d.iclose){ ideaPick=null; renderShop(); return; }
+  if(d.mswap){ if(swapOpen&&swapOpen.wk===S.shop.week&&swapOpen.key===d.mswap){ swapOpen=null; renderShop(); return; }
+    const list=swapOpts(d.mswap.split('-')[1],d.mswap); if(!list) return; swapOpen={wk:S.shop.week,key:d.mswap,list}; ideaPick=null; mealOpen=null; renderShop(); return; }
+  if(d.swapto&&swapOpen){ const [gi,ai]=d.swapto.split('|').map(Number), a=swapOpen.list[gi].alts[ai]; if(a) W()[swapOpen.key]={...a.slot}; swapOpen=null; save(); renderShop(); return; }
+  if(d.swapclose){ swapOpen=null; renderShop(); return; }
   if(d.soup3){ const n=carrySoup(S.shop.week,d.soup3,true); markManual(S.shop.week,d.soup3); save(); mealOpen=null; renderShop();
     alert(n?`🥣 Ajoutée en entrée ${n===2?'les 2 soirs suivants':'1 soir de plus'} (touche ▶ si c'est la semaine d'après).`:'Les 2 soirs suivants ont déjà cette soupe (ou sont déjà mangés).'); return; }
   if(d.endbuy){ const m=endHabItems(d.endbuy).miss; const cat=w=>/fromage|yaourt|liegeois|creme/.test(noAcc(w))?'laitier':/compote/.test(noAcc(w))?'sucre':/pain/.test(noAcc(w))?'pain':'sale';
