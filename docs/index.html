@@ -1939,6 +1939,7 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
         if(gn==='viande') only(x=>{ const r=MEAT_PAIRS.find(([a])=>a.test(x)); return !r||can('feculent',r[1])||can('legume',r[2]); }); // une viande sans son accompagnement en stock attend
         if(rule&&gn==='feculent') only(x=>rule[1].test(x));
         if(rule&&gn==='legume'&&P.feculent&&P.feculent.none) only(x=>rule[2].test(x));
+        if(gn==='legume'){ const L=opts.filter(o=>o.ids.every(id=>i-(last[id]??-99)>=2)); if(L.length) opts=L; } // jamais le même légume deux jours d'affilée
         const bn=habPlan.ban; if(gn==='viande'&&bn&&bn.iso===iso&&bn.k===k) opts=opts.filter(o=>!o.ids.some(id=>bn.ids.includes(id))); // 💡 : une autre viande
         let o=null;
         if(gn==='soupe'&&soup[k]){ const c=soup[k]; if(c.run<3) o=opts.find(x=>x.ids[0]===c.id)||null; else { const L=opts.filter(x=>x.ids[0]!==c.id); if(L.length) opts=L; } }
