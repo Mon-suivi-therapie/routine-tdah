@@ -102,6 +102,9 @@ main>.row{margin-bottom:22px}
 .step input[type=checkbox]:checked{background:var(--ok);border-color:var(--ok);box-shadow:0 0 0 6px var(--green)}
 .step input[type=checkbox]:checked::after{transform:scale(1)}
 .step.done span.t{text-decoration:line-through;color:var(--mute);opacity:.75}
+/* listes : ce qui est coché est caché, on voit d'abord ce qui manque */
+body:not(.showdone) .step.done,body:not(.showdone) .evh.alldone{display:none}
+.donetog{display:block;margin:8px 0 0;font-size:.9em}
 .step.prio{background:#fff4e0;border-left:5px solid var(--warn);border-radius:16px;padding-left:12px;font-weight:700;color:#3a2a10}
 @media (prefers-color-scheme:dark){ .step.prio{background:#3a2c18;color:#f8eff1} }
 .chip{font-size:.78rem;background:var(--soft);border:1px solid var(--line);border-radius:99px;padding:3px 11px;color:var(--mute);white-space:nowrap;font-weight:600}
@@ -3085,6 +3088,15 @@ document.addEventListener('submit',e=>{
 });
 
 /* ---------- Navigation ---------- */
+// sous chaque liste qui a des cases cochées : « 👁️ Voir les N cochés » (et « Cacher » pour les remettre de côté)
+function doneToggles(){ const sd=document.body.classList.contains('showdone');
+  document.querySelectorAll('.evh').forEach(h=>{ let n=h.nextElementSibling, any=0, all=1; while(n&&!n.classList.contains('evh')&&n.tagName!=='H2'){ if(n.classList.contains('step')){ any=1; if(!n.classList.contains('done')) all=0; } n=n.nextElementSibling; } h.classList.toggle('alldone',!!(any&&all)); });
+  const boxes=new Map(); document.querySelectorAll('.step.done').forEach(st=>{ const c=st.closest('.card')||st.parentElement; boxes.set(c,(boxes.get(c)||0)+1); });
+  document.querySelectorAll('.donetog').forEach(b=>{ if(!boxes.has(b.parentElement)) b.remove(); });
+  boxes.forEach((n,c)=>{ let b=[...c.children].find(x=>x.classList.contains('donetog')); const t=sd?'🙈 Cacher ce qui est coché':`👁️ Voir ${n>1?'les '+n+' cochés':'le coché'}`;
+    if(!b){ b=document.createElement('button'); b.type='button'; b.className='ghost donetog'; c.appendChild(b); } if(b.textContent!==t) b.textContent=t; }); }
+document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('.donetog'); if(!b) return; e.preventDefault(); e.stopPropagation(); document.body.classList.toggle('showdone'); doneToggles(); },true);
+let doneT=0; new MutationObserver(()=>{ if(doneT) return; doneT=requestAnimationFrame(()=>{ doneT=0; doneToggles(); }); }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
 function renderAll(skipFocus){ renderHeader(); renderToday(); if(!skipFocus) renderFocus(); }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
