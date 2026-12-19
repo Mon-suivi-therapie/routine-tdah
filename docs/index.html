@@ -577,6 +577,9 @@ const lvlNeed=n=>100+50*(n-1);
 function lvlThr(n){ const M=S.lvlMig||1; if(n<=M) return (n-1)*100; let t=(M-1)*100; for(let i=M;i<n;i++) t+=lvlNeed(i); return t; }
 function lvlOfP(p){ let n=1; while(n<999&&p>=lvlThr(n+1)) n++; return n; }
 const lvlOf=()=>lvlOfP(S.points||0);
+// recalcul : tout ce que j'ai validé, compté avec les nouvelles règles (points selon la durée, niveaux de plus en plus longs)
+function ptsRecalc(){ let p=0, n=0; Object.values(S.log||{}).forEach(d=>Object.entries(d||{}).forEach(([id,v])=>{ if(!v) return; n++; p+=v===true?ptsOf(minOfId(id)):(+v||PTS); })); return {p,n}; }
+function lvlFull(p){ const m=S.lvlMig; S.lvlMig=1; try{ return lvlOfP(p); } finally { S.lvlMig=m; } }
 const lvlProg=()=>{ const lv=lvlOf(), a=lvlThr(lv), b=lvlThr(lv+1), p=S.points||0; return {lv,pr:p-a,span:b-a,left:b-p,pct:Math.max(0,Math.min(100,Math.round((p-a)/(b-a)*100)))}; };
 function lvlReward(n){ const c=(S.lvlRw||{})[n]; if(c&&c.trim()) return c.trim();
   if(n%5===0) return LVL_BIG[(n/5-1)%LVL_BIG.length]; const L=REWARD_IDEAS.filter(x=>!/achat/.test(x)); return L[(n-2+L.length*9)%L.length]; }
@@ -1050,6 +1053,11 @@ function renderStats(){
     <div class="card"><h2>⭐ Niveau ${lvl} <span class="chip">${S.points} pts</span></h2>
       <div class="bar lvlbar"><i style="width:${LP.pct}%"></i></div>
       <p class="sub">${LP.pr}/${LP.span} · encore <b>${LP.left} points</b> pour le niveau ${lvl+1}. Chaque niveau demande un peu plus de points que le précédent (+50). Points par case selon la durée : 2 min = 5 pts, 5 min = 10, 10 min = 15, 15 min = 20, 30 min = 30, 45 min = 40, plus = 50 ; c'est écrit sur chaque case).</p>
+      ${(()=>{ const R=ptsRecalc(), L2=lvlFull(R.p); return `<details class="sub" style="margin-top:8px"><summary>🔄 Réadapter mes points et mon niveau</summary>
+        <p>Tu as validé <b>${R.n} case${R.n>1?'s':''}</b> en tout. Aujourd'hui : <b>${S.points} pts, niveau ${lvl}</b>.<br>
+        Avec les nouvelles règles (points selon la durée, chaque niveau demande +50) : <b>${R.p} pts, niveau ${L2}</b>.</p>
+        ${R.p===S.points&&L2===lvl&&S.lvlMig===1?'<p>✅ Déjà à jour.</p>':`<button class="ghost" data-lvlrecalc="1">🔄 Passer à ${R.p} pts, niveau ${L2}</button>`}
+        <p>Les récompenses déjà prises restent prises.</p></details>`; })()}
       <h2 style="margin-top:14px">🎁 Mes récompenses de niveau</h2>
       <p class="sub">Chaque niveau te fait gagner une récompense. Écris celle que tu veux (sinon je t'en propose une). Tous les 5 niveaux, une plus grosse.</p>
       ${(()=>{ const rows=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvl+5;n++){ const got=(S.lvlGot||{})[n], won=n<=lvl;
@@ -1067,6 +1075,10 @@ function renderStats(){
       <button id="importBtn">Importer</button><input type="file" id="importFile" accept="application/json" class="hidden"></div></div>`;
 }
 $('#tab-stats').addEventListener('click',e=>{
+  if(e.target.dataset.lvlrecalc){ const R=ptsRecalc(), L2=lvlFull(R.p);
+    if(!confirm(`Passer à ${R.p} points, niveau ${L2} ?`)) return;
+    Object.values(S.log||{}).forEach(d=>Object.keys(d||{}).forEach(id=>{ if(d[id]===true) d[id]=ptsOf(minOfId(id)); }));
+    S.points=R.p; S.lvlMig=1; S.lvlStart=Math.min(S.lvlStart||2,Math.max(2,L2)); save(); renderHeader(); renderStats(); pop('⭐'); return; }
   if(e.target.dataset.idea!==undefined){ S.reward=REWARD_IDEAS[+e.target.dataset.idea]; save(); renderStats(); return; }
   if(e.target.id==='exportBtn'){
     const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
