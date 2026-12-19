@@ -115,6 +115,7 @@ main>.row{margin-bottom:22px}
 /* listes : ce qui est coché est caché, on voit d'abord ce qui manque */
 body:not(.showdone) .step.done,body:not(.showdone) .evh.alldone{display:none}
 .donetog{display:block;margin:8px 0 0;font-size:.9em}
+.chip.ptchip,span.chip.ptchip{flex:none;background:#fff4d6;border:1px solid #f6c445;color:#8a5a00;font-weight:700}
 .step.prio{background:#fff4e0;border-left:5px solid var(--warn);border-radius:16px;padding-left:12px;font-weight:700;color:#3a2a10}
 @media (prefers-color-scheme:dark){ .step.prio{background:#3a2c18;color:#f8eff1} }
 .chip{font-size:.78rem;background:var(--soft);border:1px solid var(--line);border-radius:99px;padding:3px 11px;color:var(--mute);white-space:nowrap;font-weight:600}
@@ -506,11 +507,13 @@ const save = () => { if(syncArmed){ S.updatedAt=Date.now(); schedulePush(); } tr
 const done = id => !!(S.log[todayKey()]||{})[id];
 // logDay : un jour passé que je corrige (« j'ai oublié de noter hier »), sinon null = aujourd'hui
 let logDay=null;
+const PTS=10; // points gagnés par étape, tâche ou ménage coché
+const ptChip=dn=>`<span class="chip ptchip" title="${dn?'Points gagnés':'Points à gagner'}">${dn?'⭐ +'+PTS+' gagnés':'+'+PTS+' ⭐'}</span>`;
 function setDone(id,v,day){
   const k=day||todayKey(); S.log[k]=S.log[k]||{};
   const was=!!S.log[k][id], old=S.points;
-  if(v&&!was) S.points+=10;
-  if(!v&&was) S.points=Math.max(0,S.points-10);
+  if(v&&!was) S.points+=PTS;
+  if(!v&&was) S.points=Math.max(0,S.points-PTS);
   if(v) S.log[k][id]=true; else delete S.log[k][id];
   save();
   if(Math.floor(S.points/100)>Math.floor(old/100)) setTimeout(()=>pop('🎁'),600);
@@ -620,7 +623,7 @@ function renderToday(){
       <div style="margin-top:8px">${vs.map(s=>`
         <div class="step ${dn(s.id)?'done':''}">
           <label><input type="checkbox" data-id="${s.id}" ${dn(s.id)?'checked':''}>
-          <span class="t">${esc(s.text)}</span></label>
+          <span class="t">${esc(s.text)}</span></label>${ptChip(dn(s.id))}
           ${s.at&&!past?`<span class="chip atchip" data-at="${s.at}">⏰ ${esc(s.at)}</span>`:''}
           ${s.min?`<span class="chip">${s.min} min</span>`:''}
         </div>`).join('')||'<p class="sub">Aucune étape. Ajoute-en dans l\'onglet Routines.</p>'}</div>
@@ -692,7 +695,7 @@ function planDay(){
 function taskRow(t){
   const k=todayKey(), sl=slotOf(t);
   return `<div class="step ${t.done?'done':''} ${t.top&&!t.done?'prio':''}">
-    <label><input type="checkbox" data-task="${t.id}" ${t.done?'checked':''}><span class="t">${t.top?'⭐ ':''}${esc(t.text)}</span></label>
+    <label><input type="checkbox" data-task="${t.id}" ${t.done?'checked':''}><span class="t">${t.top?'⭐ ':''}${esc(t.text)}</span></label>${ptChip(t.done)}
     ${t.top&&!t.done?'<span class="chip prochip">Priorité</span>':''}
     ${t.done?(t.min?`<span class="chip">${minLabel(t.min)}</span>`:''):`<button class="chip" data-tmin="${t.id}" style="border:0;min-height:32px;cursor:pointer" title="Changer la durée" aria-label="Changer la durée">${minLabel(t.min)}</button>`}
     ${!t.done&&t.date<k&&sl==='today'?'<span class="chip">reporté</span>':''}
@@ -1032,7 +1035,7 @@ function renderStats(){
       <div class="wk">${days.map(x=>`<div><i style="height:${x.n/max*90}px"></i>${x.n}<br>${x.l}</div>`).join('')}</div></div>
     <div class="card"><h2>⭐ Niveau ${lvl} <span class="chip">${S.points} pts</span></h2>
       <div class="bar lvlbar"><i style="width:${pr}%"></i></div>
-      <p class="sub">${pr}/100 · encore <b>${100-pr} points</b> pour le niveau ${lvl+1} (10 points par étape ou tâche cochée).</p>
+      <p class="sub">${pr}/100 · encore <b>${100-pr} points</b> pour le niveau ${lvl+1} (10 points par étape, tâche ou ménage coché : c'est écrit sur chaque case).</p>
       <h2 style="margin-top:14px">🎁 Mes récompenses de niveau</h2>
       <p class="sub">Chaque niveau te fait gagner une récompense. Écris celle que tu veux (sinon je t'en propose une). Tous les 5 niveaux, une plus grosse.</p>
       ${(()=>{ const rows=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvl+5;n++){ const got=(S.lvlGot||{})[n], won=n<=lvl;
@@ -1176,7 +1179,7 @@ function cleanHtml(){
   const items=H.pick.ids.map(findTask).filter(Boolean), undone=items.filter(x=>H.last[x.t.id]!==k);
   const mins=undone.reduce((a,x)=>a+(+x.t.min||0),0), more=dueTasks().filter(d=>!H.pick.ids.includes(d.t.id)).length;
   const row=x=>{ const dn=H.last[x.t.id]===k; return `<div class="step ${dn?'done':''}" style="--acc:var(--c2)"><label><input type="checkbox" data-ht="${x.t.id}" ${dn?'checked':''}>
-    <span class="t">${x.room.emoji} ${esc(x.t.text)} <span class="sub">· ${esc(x.room.name)}</span></span></label>${minBtn('hmin',x.t.id,x.t.min)}</div>`; };
+    <span class="t">${x.room.emoji} ${esc(x.t.text)} <span class="sub">· ${esc(x.room.name)}</span></span></label>${ptChip(dn)}${minBtn('hmin',x.t.id,x.t.min)}</div>`; };
   return `<div class="card routine" style="--acc:var(--c2)"><h2>🧹 Ménage du jour</h2>
     <p class="sub">${undone.length?`${undone.length} petite${undone.length>1?'s':''} chose${undone.length>1?'s':''} · ~${mins} min. Le reste attend : c'est voulu.`:'🎉 Fini pour aujourd\'hui, bravo !'} (Budget du jour : ~${dayBudget()} min pour ${H.rooms.length} pièce${H.rooms.length>1?'s':''}${S.energy==='low'?', énergie basse':''}.)</p>
     ${items.map(row).join('')||'<p class="sub">Rien à faire aujourd\'hui. Profite ! 😌</p>'}
@@ -1256,7 +1259,7 @@ function springHtml(){
   const cw=springWeek(), n=allSteps.filter(s=>sp.done[s.id]).length, pct=Math.round(n/allSteps.length*100);
   const byId={}; units.forEach(u=>u.steps.forEach(s=>byId[s.id]={s,u}));
   const row=(s,label)=>`<div class="step ${sp.done[s.id]?'done':''}" style="--acc:var(--c3)"><label><input type="checkbox" data-sp="${s.id}" ${sp.done[s.id]?'checked':''}>
-    <span class="t">${esc(s.text)}${label?` <span class="sub">· ${label}</span>`:''}</span></label>${minBtn('smin',s.id,s.min)}</div>`;
+    <span class="t">${esc(s.text)}${label?` <span class="sub">· ${label}</span>`:''}</span></label>${ptChip(sp.done[s.id])}${minBtn('smin',s.id,s.min)}</div>`;
   const items=sp.pick.ids.map(id=>byId[id]).filter(Boolean), undone=items.filter(x=>!sp.done[x.s.id]);
   const left=springCands().filter(c=>!sp.pick.ids.includes(c.s.id)).length;
   const today=`<div class="card routine" style="--acc:var(--c3)"><h2>🌸 Aujourd'hui</h2>
