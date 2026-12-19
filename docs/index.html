@@ -507,16 +507,24 @@ const save = () => { if(syncArmed){ S.updatedAt=Date.now(); schedulePush(); } tr
 const done = id => !!(S.log[todayKey()]||{})[id];
 // logDay : un jour passé que je corrige (« j'ai oublié de noter hier »), sinon null = aujourd'hui
 let logDay=null;
-const PTS=10; // points gagnés par étape, tâche ou ménage coché
-const ptChip=dn=>`<span class="chip ptchip" title="${dn?'Points gagnés':'Points à gagner'}">${dn?'⭐ +'+PTS+' gagnés':'+'+PTS+' ⭐'}</span>`;
+// points selon la tâche : plus elle prend de temps, plus elle rapporte
+const PTS=10; // sans durée connue
+const ptsOf=m=>{ m=+m||0; return !m?PTS:m<=2?5:m<=5?10:m<=10?15:m<=15?20:m<=30?30:m<=45?40:50; };
+function minOfId(id){ id=String(id); try{
+  if(id.startsWith('t_')){ const t=S.tasks.find(x=>x.id===id.slice(2)); return t&&t.min; }
+  if(id.startsWith('h_')){ const x=S.home&&findTask(id.slice(2)); return x&&x.t.min; }
+  if(id.startsWith('s_')){ const st=springUnits().flatMap(u=>u.steps).find(x=>x.id===id.slice(2)); return st&&st.min; }
+  const st=S.routines.flatMap(r=>r.steps).find(x=>x.id===id); return st&&st.min; }catch(e){ return 0; } }
+const ptChip=(dn,m)=>{ const n=ptsOf(m); return `<span class="chip ptchip" title="${dn?'Points gagnés':'Points à gagner'}">${dn?'⭐ +'+n+' gagnés':'+'+n+' ⭐'}</span>`; };
 function setDone(id,v,day){
   const k=day||todayKey(); S.log[k]=S.log[k]||{};
   const was=!!S.log[k][id], old=S.points;
-  if(v&&!was) S.points+=PTS;
-  if(!v&&was) S.points=Math.max(0,S.points-PTS);
-  if(v) S.log[k][id]=true; else delete S.log[k][id];
+  const got=S.log[k][id]===true?PTS:+S.log[k][id]||PTS, n=ptsOf(minOfId(id)); // je retire ce que la case avait vraiment rapporté
+  if(v&&!was) S.points+=n;
+  if(!v&&was) S.points=Math.max(0,S.points-got);
+  if(v){ if(!was) S.log[k][id]=n; } else delete S.log[k][id];
   save();
-  if(Math.floor(S.points/100)>Math.floor(old/100)) setTimeout(()=>pop('🎁'),600);
+  if(lvlOfP(S.points)>lvlOfP(old)) setTimeout(()=>pop('🎁'),600);
 }
 const visSteps = r => (S.energy==='low'||isAway()||backIdx()===0) ? r.steps.filter(s=>s.core) : r.steps;
 const allSteps = () => S.routines.flatMap(visSteps);
@@ -563,15 +571,21 @@ const fmt = s => String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padSt
 
 /* ---------- Niveaux : 100 points = 1 niveau, chaque niveau fait gagner une récompense ---------- */
 const LVL_BIG=['🛍️ Un petit achat prévu à l\'avance','🍰 Ma pâtisserie préférée','🎬 Une soirée film rien que pour moi','💅 Un moment beauté / soin','🌸 Des fleurs ou une plante pour moi'];
-const lvlOf=()=>Math.floor((S.points||0)/100)+1;
+// plus on avance, plus il faut de points : niveau 1 → 2 = 100 pts, puis 150, 200, 250… (+50 à chaque niveau)
+// les niveaux déjà atteints avant ce changement restent acquis (S.lvlMig = niveau à ce moment-là)
+const lvlNeed=n=>100+50*(n-1);
+function lvlThr(n){ const M=S.lvlMig||1; if(n<=M) return (n-1)*100; let t=(M-1)*100; for(let i=M;i<n;i++) t+=lvlNeed(i); return t; }
+function lvlOfP(p){ let n=1; while(n<999&&p>=lvlThr(n+1)) n++; return n; }
+const lvlOf=()=>lvlOfP(S.points||0);
+const lvlProg=()=>{ const lv=lvlOf(), a=lvlThr(lv), b=lvlThr(lv+1), p=S.points||0; return {lv,pr:p-a,span:b-a,left:b-p,pct:Math.max(0,Math.min(100,Math.round((p-a)/(b-a)*100)))}; };
 function lvlReward(n){ const c=(S.lvlRw||{})[n]; if(c&&c.trim()) return c.trim();
   if(n%5===0) return LVL_BIG[(n/5-1)%LVL_BIG.length]; const L=REWARD_IDEAS.filter(x=>!/achat/.test(x)); return L[(n-2+L.length*9)%L.length]; }
-function lvlInit(){ if(S.lvlStart) return 0; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
+function lvlInit(){ let ch=0; if(!S.lvlMig){ S.lvlMig=Math.floor((S.points||0)/100)+1; ch=1; } if(S.lvlStart) return ch; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
 const lvlWon=()=>{ const L=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvlOf();n++) L.push(n); return L; };
 const lvlToTake=()=>lvlWon().filter(n=>!(S.lvlGot||{})[n]);
-function lvlBoxHtml(){ const lv=lvlOf(), pr=(S.points||0)%100, nx=lv+1, take=lvlToTake();
-  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b> · ${pr}/100<br><span class="sub">Encore ${100-pr} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
-    <div class="bar" role="progressbar" aria-valuenow="${pr}" aria-valuemin="0" aria-valuemax="100" aria-label="Progression vers le niveau ${nx}"><i style="width:${pr}%"></i></div>
+function lvlBoxHtml(){ const {lv,pr,span,left,pct}=lvlProg(), nx=lv+1, take=lvlToTake();
+  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b> · ${pr}/${span}<br><span class="sub">Encore ${left} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
+    <div class="bar" role="progressbar" aria-valuenow="${pr}" aria-valuemin="0" aria-valuemax="100" aria-label="Progression vers le niveau ${nx}"><i style="width:${pct}%"></i></div>
     ${take.map(n=>`<div class="lvlwin">🎉 <b>Niveau ${n} : tu as gagné</b> ${esc(lvlReward(n))} <button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button></div>`).join('')}`; }
 document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-lvltake]'); if(!b) return; const n=+b.dataset.lvltake; (S.lvlGot=S.lvlGot||{})[n]=todayKey(); save(); pop('💛'); renderHeader(); if(typeof renderStats==='function'&&$('#tab-stats').innerHTML) renderStats(); });
 /* ---------- Header ---------- */
@@ -623,7 +637,7 @@ function renderToday(){
       <div style="margin-top:8px">${vs.map(s=>`
         <div class="step ${dn(s.id)?'done':''}">
           <label><input type="checkbox" data-id="${s.id}" ${dn(s.id)?'checked':''}>
-          <span class="t">${esc(s.text)}</span></label>${ptChip(dn(s.id))}
+          <span class="t">${esc(s.text)}</span></label>${ptChip(dn(s.id),s.min)}
           ${s.at&&!past?`<span class="chip atchip" data-at="${s.at}">⏰ ${esc(s.at)}</span>`:''}
           ${s.min?`<span class="chip">${s.min} min</span>`:''}
         </div>`).join('')||'<p class="sub">Aucune étape. Ajoute-en dans l\'onglet Routines.</p>'}</div>
@@ -695,7 +709,7 @@ function planDay(){
 function taskRow(t){
   const k=todayKey(), sl=slotOf(t);
   return `<div class="step ${t.done?'done':''} ${t.top&&!t.done?'prio':''}">
-    <label><input type="checkbox" data-task="${t.id}" ${t.done?'checked':''}><span class="t">${t.top?'⭐ ':''}${esc(t.text)}</span></label>${ptChip(t.done)}
+    <label><input type="checkbox" data-task="${t.id}" ${t.done?'checked':''}><span class="t">${t.top?'⭐ ':''}${esc(t.text)}</span></label>${ptChip(t.done,t.min)}
     ${t.top&&!t.done?'<span class="chip prochip">Priorité</span>':''}
     ${t.done?(t.min?`<span class="chip">${minLabel(t.min)}</span>`:''):`<button class="chip" data-tmin="${t.id}" style="border:0;min-height:32px;cursor:pointer" title="Changer la durée" aria-label="Changer la durée">${minLabel(t.min)}</button>`}
     ${!t.done&&t.date<k&&sl==='today'?'<span class="chip">reporté</span>':''}
@@ -1028,19 +1042,19 @@ function renderStats(){
   for(let i=6;i>=0;i--){ const x=new Date(); x.setDate(d.getDate()-i); const k=x.toLocaleDateString('sv');
     days.push({k,l:x.toLocaleDateString('fr-FR',{weekday:'short'}).slice(0,3),n:Object.keys(S.log[k]||{}).length}); }
   const max=Math.max(1,...days.map(x=>x.n)), total=days.reduce((a,x)=>a+x.n,0), act=days.filter(x=>x.n).length;
-  const lvl=Math.floor(S.points/100)+1, pr=S.points%100;
+  const LP=lvlProg(), lvl=LP.lv;
   $('#tab-stats').innerHTML=`
     <div class="card"><h2>📊 Cette semaine</h2>
       <p class="sub">${total} étape${total>1?'s':''} faite${total>1?'s':''} · actif ${act} jour${act>1?'s':''} sur 7. Chaque barre compte, même les petites.</p>
       <div class="wk">${days.map(x=>`<div><i style="height:${x.n/max*90}px"></i>${x.n}<br>${x.l}</div>`).join('')}</div></div>
     <div class="card"><h2>⭐ Niveau ${lvl} <span class="chip">${S.points} pts</span></h2>
-      <div class="bar lvlbar"><i style="width:${pr}%"></i></div>
-      <p class="sub">${pr}/100 · encore <b>${100-pr} points</b> pour le niveau ${lvl+1} (10 points par étape, tâche ou ménage coché : c'est écrit sur chaque case).</p>
+      <div class="bar lvlbar"><i style="width:${LP.pct}%"></i></div>
+      <p class="sub">${LP.pr}/${LP.span} · encore <b>${LP.left} points</b> pour le niveau ${lvl+1}. Chaque niveau demande un peu plus de points que le précédent (+50). Points par case selon la durée : 2 min = 5 pts, 5 min = 10, 10 min = 15, 15 min = 20, 30 min = 30, 45 min = 40, plus = 50 ; c'est écrit sur chaque case).</p>
       <h2 style="margin-top:14px">🎁 Mes récompenses de niveau</h2>
       <p class="sub">Chaque niveau te fait gagner une récompense. Écris celle que tu veux (sinon je t'en propose une). Tous les 5 niveaux, une plus grosse.</p>
       ${(()=>{ const rows=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvl+5;n++){ const got=(S.lvlGot||{})[n], won=n<=lvl;
           rows.push(`<div class="lvlrow"><span class="lvn">${won?(got?'✅':'🎁'):'🔒'} Niv. ${n}</span>${won?`<span style="flex:1">${esc(lvlReward(n))} <span class="sub">${got?'· pris le '+new Date(got+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'}):''}</span></span>${got?'':`<button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button>`}`
-            :`<input data-lvlrw="${n}" value="${esc((S.lvlRw||{})[n]||'')}" placeholder="${esc(lvlReward(n))}" aria-label="Récompense du niveau ${n}"><span class="sub" style="flex:none">${(n-1)*100-S.points} pts</span>`}</div>`); }
+            :`<input data-lvlrw="${n}" value="${esc((S.lvlRw||{})[n]||'')}" placeholder="${esc(lvlReward(n))}" aria-label="Récompense du niveau ${n}"><span class="sub" style="flex:none">encore ${lvlThr(n)-S.points} pts</span>`}</div>`); }
         return rows.slice(-8).join(''); })()}
       <h2 style="margin-top:14px">🎁 Ma récompense du jour</h2>
       <p class="sub">Choisis-la d'avance : elle s'affiche quand tout est fait.</p>
@@ -1179,7 +1193,7 @@ function cleanHtml(){
   const items=H.pick.ids.map(findTask).filter(Boolean), undone=items.filter(x=>H.last[x.t.id]!==k);
   const mins=undone.reduce((a,x)=>a+(+x.t.min||0),0), more=dueTasks().filter(d=>!H.pick.ids.includes(d.t.id)).length;
   const row=x=>{ const dn=H.last[x.t.id]===k; return `<div class="step ${dn?'done':''}" style="--acc:var(--c2)"><label><input type="checkbox" data-ht="${x.t.id}" ${dn?'checked':''}>
-    <span class="t">${x.room.emoji} ${esc(x.t.text)} <span class="sub">· ${esc(x.room.name)}</span></span></label>${ptChip(dn)}${minBtn('hmin',x.t.id,x.t.min)}</div>`; };
+    <span class="t">${x.room.emoji} ${esc(x.t.text)} <span class="sub">· ${esc(x.room.name)}</span></span></label>${ptChip(dn,x.t.min)}${minBtn('hmin',x.t.id,x.t.min)}</div>`; };
   return `<div class="card routine" style="--acc:var(--c2)"><h2>🧹 Ménage du jour</h2>
     <p class="sub">${undone.length?`${undone.length} petite${undone.length>1?'s':''} chose${undone.length>1?'s':''} · ~${mins} min. Le reste attend : c'est voulu.`:'🎉 Fini pour aujourd\'hui, bravo !'} (Budget du jour : ~${dayBudget()} min pour ${H.rooms.length} pièce${H.rooms.length>1?'s':''}${S.energy==='low'?', énergie basse':''}.)</p>
     ${items.map(row).join('')||'<p class="sub">Rien à faire aujourd\'hui. Profite ! 😌</p>'}
@@ -1259,7 +1273,7 @@ function springHtml(){
   const cw=springWeek(), n=allSteps.filter(s=>sp.done[s.id]).length, pct=Math.round(n/allSteps.length*100);
   const byId={}; units.forEach(u=>u.steps.forEach(s=>byId[s.id]={s,u}));
   const row=(s,label)=>`<div class="step ${sp.done[s.id]?'done':''}" style="--acc:var(--c3)"><label><input type="checkbox" data-sp="${s.id}" ${sp.done[s.id]?'checked':''}>
-    <span class="t">${esc(s.text)}${label?` <span class="sub">· ${label}</span>`:''}</span></label>${ptChip(sp.done[s.id])}${minBtn('smin',s.id,s.min)}</div>`;
+    <span class="t">${esc(s.text)}${label?` <span class="sub">· ${label}</span>`:''}</span></label>${ptChip(sp.done[s.id],s.min)}${minBtn('smin',s.id,s.min)}</div>`;
   const items=sp.pick.ids.map(id=>byId[id]).filter(Boolean), undone=items.filter(x=>!sp.done[x.s.id]);
   const left=springCands().filter(c=>!sp.pick.ids.includes(c.s.id)).length;
   const today=`<div class="card routine" style="--acc:var(--c3)"><h2>🌸 Aujourd'hui</h2>
