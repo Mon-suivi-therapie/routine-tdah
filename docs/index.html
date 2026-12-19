@@ -92,6 +92,16 @@ main>.row{margin-bottom:22px}
 /* Étapes et cases à cocher */
 .bar{height:12px;background:var(--soft);border-radius:99px;overflow:hidden;margin-top:10px;border:1px solid var(--line)}
 .bar i{display:block;height:100%;background:var(--ok);border-radius:99px;transition:width .5s var(--ease)}
+/* jauge de niveau + récompenses */
+.lvlbox{margin-top:6px;max-width:420px}
+.lvlbox .bar{height:14px;margin-top:4px}
+.lvlbox .bar i,.lvlbar i{background:linear-gradient(90deg,#f6c445,#f08a4b)}
+.lvlbar{height:18px}
+.lvlhead{font-size:.9em;line-height:1.35}
+.lvlwin{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;padding:8px 10px;border-radius:12px;background:#fff4d6;border:1px solid #f6c445}
+.lvlrow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+.lvlrow input{flex:1;min-width:0}
+.lvlrow .lvn{flex:none;width:68px;font-weight:700}
 .step{display:flex;align-items:center;gap:12px;padding:13px 6px;border-top:1px solid var(--line)}
 .step:first-of-type{border-top:0}
 .step label{flex:1;display:flex;gap:14px;align-items:center;cursor:pointer}
@@ -321,6 +331,7 @@ details[open] .chev{transform:rotate(180deg)}
       <h1 id="hello">Bonjour 👋</h1>
       <div class="sub" id="date"></div>
       <div class="sub" id="streak"></div>
+      <div class="lvlbox" id="lvlBox"></div>
     </div>
     <div class="ring" id="ring"></div>
   </header>
@@ -502,7 +513,7 @@ function setDone(id,v,day){
   if(!v&&was) S.points=Math.max(0,S.points-10);
   if(v) S.log[k][id]=true; else delete S.log[k][id];
   save();
-  if(Math.floor(S.points/100)>Math.floor(old/100)) setTimeout(()=>pop('🆙'),600);
+  if(Math.floor(S.points/100)>Math.floor(old/100)) setTimeout(()=>pop('🎁'),600);
 }
 const visSteps = r => (S.energy==='low'||isAway()||backIdx()===0) ? r.steps.filter(s=>s.core) : r.steps;
 const allSteps = () => S.routines.flatMap(visSteps);
@@ -547,6 +558,19 @@ function beep(){
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = s => String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
 
+/* ---------- Niveaux : 100 points = 1 niveau, chaque niveau fait gagner une récompense ---------- */
+const LVL_BIG=['🛍️ Un petit achat prévu à l\'avance','🍰 Ma pâtisserie préférée','🎬 Une soirée film rien que pour moi','💅 Un moment beauté / soin','🌸 Des fleurs ou une plante pour moi'];
+const lvlOf=()=>Math.floor((S.points||0)/100)+1;
+function lvlReward(n){ const c=(S.lvlRw||{})[n]; if(c&&c.trim()) return c.trim();
+  if(n%5===0) return LVL_BIG[(n/5-1)%LVL_BIG.length]; const L=REWARD_IDEAS.filter(x=>!/achat/.test(x)); return L[(n-2+L.length*9)%L.length]; }
+function lvlInit(){ if(S.lvlStart) return 0; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
+const lvlWon=()=>{ const L=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvlOf();n++) L.push(n); return L; };
+const lvlToTake=()=>lvlWon().filter(n=>!(S.lvlGot||{})[n]);
+function lvlBoxHtml(){ const lv=lvlOf(), pr=(S.points||0)%100, nx=lv+1, take=lvlToTake();
+  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b> · ${pr}/100<br><span class="sub">Encore ${100-pr} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
+    <div class="bar" role="progressbar" aria-valuenow="${pr}" aria-valuemin="0" aria-valuemax="100" aria-label="Progression vers le niveau ${nx}"><i style="width:${pr}%"></i></div>
+    ${take.map(n=>`<div class="lvlwin">🎉 <b>Niveau ${n} : tu as gagné</b> ${esc(lvlReward(n))} <button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button></div>`).join('')}`; }
+document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-lvltake]'); if(!b) return; const n=+b.dataset.lvltake; (S.lvlGot=S.lvlGot||{})[n]=todayKey(); save(); pop('💛'); renderHeader(); if(typeof renderStats==='function'&&$('#tab-stats').innerHTML) renderStats(); });
 /* ---------- Header ---------- */
 function renderHeader(){
   const h=new Date().getHours();
@@ -554,7 +578,7 @@ function renderHeader(){
   $('#date').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
   const st=streak();
   $('#streak').textContent=st>0?`🔥 ${st} jour${st>1?'s':''} d'activité d'affilée`:'Chaque jour est un nouveau départ.';
-  $('#streak').textContent+=` · ⭐ ${S.points} pts (niv. ${Math.floor(S.points/100)+1})`;
+  if(lvlInit()) save(); $('#lvlBox').innerHTML=lvlBoxHtml();
   $('#energyBtn').textContent=S.energy==='low'?'🪫 Énergie basse : essentiel seulement':'🔋 Énergie normale';
   $('#energyBtn').classList.toggle('low',S.energy==='low');
   const p=progress(); const r=32,C=2*Math.PI*r;
@@ -1006,9 +1030,15 @@ function renderStats(){
     <div class="card"><h2>📊 Cette semaine</h2>
       <p class="sub">${total} étape${total>1?'s':''} faite${total>1?'s':''} · actif ${act} jour${act>1?'s':''} sur 7. Chaque barre compte, même les petites.</p>
       <div class="wk">${days.map(x=>`<div><i style="height:${x.n/max*90}px"></i>${x.n}<br>${x.l}</div>`).join('')}</div></div>
-    <div class="card"><h2>⭐ Niveau ${lvl}</h2>
-      <div class="bar"><i style="width:${pr}%"></i></div>
-      <p class="sub">${S.points} points · encore ${100-pr} pour le niveau suivant (10 points par étape ou tâche).</p>
+    <div class="card"><h2>⭐ Niveau ${lvl} <span class="chip">${S.points} pts</span></h2>
+      <div class="bar lvlbar"><i style="width:${pr}%"></i></div>
+      <p class="sub">${pr}/100 · encore <b>${100-pr} points</b> pour le niveau ${lvl+1} (10 points par étape ou tâche cochée).</p>
+      <h2 style="margin-top:14px">🎁 Mes récompenses de niveau</h2>
+      <p class="sub">Chaque niveau te fait gagner une récompense. Écris celle que tu veux (sinon je t'en propose une). Tous les 5 niveaux, une plus grosse.</p>
+      ${(()=>{ const rows=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvl+5;n++){ const got=(S.lvlGot||{})[n], won=n<=lvl;
+          rows.push(`<div class="lvlrow"><span class="lvn">${won?(got?'✅':'🎁'):'🔒'} Niv. ${n}</span>${won?`<span style="flex:1">${esc(lvlReward(n))} <span class="sub">${got?'· pris le '+new Date(got+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'}):''}</span></span>${got?'':`<button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button>`}`
+            :`<input data-lvlrw="${n}" value="${esc((S.lvlRw||{})[n]||'')}" placeholder="${esc(lvlReward(n))}" aria-label="Récompense du niveau ${n}"><span class="sub" style="flex:none">${(n-1)*100-S.points} pts</span>`}</div>`); }
+        return rows.slice(-8).join(''); })()}
       <h2 style="margin-top:14px">🎁 Ma récompense du jour</h2>
       <p class="sub">Choisis-la d'avance : elle s'affiche quand tout est fait.</p>
       <input id="rewardInput" value="${esc(S.reward)}" placeholder="Choisis une idée ci-dessous ou écris la tienne">
@@ -1027,7 +1057,8 @@ $('#tab-stats').addEventListener('click',e=>{
   }
   if(e.target.id==='importBtn') $('#importFile').click();
 });
-$('#tab-stats').addEventListener('input',e=>{ if(e.target.id==='rewardInput'){ S.reward=e.target.value; save(); } });
+$('#tab-stats').addEventListener('input',e=>{ if(e.target.id==='rewardInput'){ S.reward=e.target.value; save(); }
+  if(e.target.dataset.lvlrw){ (S.lvlRw=S.lvlRw||{})[e.target.dataset.lvlrw]=e.target.value; save(); $('#lvlBox').innerHTML=lvlBoxHtml(); } });
 $('#tab-stats').addEventListener('change',e=>{
   if(e.target.id!=='importFile'||!e.target.files[0]) return;
   const fr=new FileReader();
