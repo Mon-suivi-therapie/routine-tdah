@@ -102,6 +102,13 @@ main>.row{margin-bottom:22px}
 .lvlrow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 .lvlrow input{flex:1;min-width:0}
 .lvlrow .lvn{flex:none;width:68px;font-weight:700}
+.badges{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin-top:8px}
+.badge{text-align:center;padding:8px 4px;border-radius:14px;background:#fff4d6;border:1px solid #f6c445;font-size:.8em;line-height:1.25}
+.badge b{display:block;font-size:2em;line-height:1.2}
+.badge.locked{background:var(--soft);border-color:var(--line);color:var(--mute)}
+.badge.locked b{filter:grayscale(1);opacity:.35}
+.badge.cur{box-shadow:0 0 0 3px #f08a4b}
+.lvlbadge{margin-left:4px}
 .step{display:flex;align-items:center;gap:12px;padding:13px 6px;border-top:1px solid var(--line)}
 .step:first-of-type{border-top:0}
 .step label{flex:1;display:flex;gap:14px;align-items:center;cursor:pointer}
@@ -583,11 +590,20 @@ function lvlFull(p){ const m=S.lvlMig; S.lvlMig=1; try{ return lvlOfP(p); } fina
 const lvlProg=()=>{ const lv=lvlOf(), a=lvlThr(lv), b=lvlThr(lv+1), p=S.points||0; return {lv,pr:p-a,span:b-a,left:b-p,pct:Math.max(0,Math.min(100,Math.round((p-a)/(b-a)*100)))}; };
 function lvlReward(n){ const c=(S.lvlRw||{})[n]; if(c&&c.trim()) return c.trim();
   if(n%5===0) return LVL_BIG[(n/5-1)%LVL_BIG.length]; const L=REWARD_IDEAS.filter(x=>!/achat/.test(x)); return L[(n-2+L.length*9)%L.length]; }
-function lvlInit(){ let ch=0; if(!S.lvlMig){ S.lvlMig=Math.floor((S.points||0)/100)+1; ch=1; } if(S.lvlStart) return ch; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
+// badges : un nouveau tous les quelques niveaux
+const LVL_BADGES=[[1,'🌱','Graine'],[2,'🌿','Pousse'],[3,'🌼','Fleur'],[5,'🐝','Abeille active'],[7,'🦋','Papillon'],[10,'🌟','Étoile'],[15,'🏅','Médaille'],[20,'🏆','Championne'],[30,'👑','Reine de la routine'],[50,'💎','Diamant']];
+const lvlBadge=n=>[...LVL_BADGES].reverse().find(b=>n>=b[0]);
+// une fois : tout ce que j'ai validé depuis le début est recompté avec les nouvelles règles, et mon niveau suit
+function ptsFix(){ if(S.ptsFix1) return 0; const R=ptsRecalc(), L2=lvlFull(R.p);
+  S.ptsBefore={p:S.points||0,l:lvlOf(),on:todayKey()};
+  Object.values(S.log||{}).forEach(d=>Object.keys(d||{}).forEach(id=>{ if(d[id]===true) d[id]=ptsOf(minOfId(id)); }));
+  S.points=R.p; S.lvlMig=1; if(S.lvlStart&&S.lvlStart>Math.max(2,L2)) S.lvlStart=Math.max(2,L2); S.ptsFix1=todayKey(); return 1; }
+function lvlInit(){ let ch=ptsFix(); if(!S.lvlMig){ S.lvlMig=Math.floor((S.points||0)/100)+1; ch=1; } if(S.lvlStart) return ch; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
 const lvlWon=()=>{ const L=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvlOf();n++) L.push(n); return L; };
 const lvlToTake=()=>lvlWon().filter(n=>!(S.lvlGot||{})[n]);
 function lvlBoxHtml(){ const {lv,pr,span,left,pct}=lvlProg(), nx=lv+1, take=lvlToTake();
-  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b> · ${pr}/${span}<br><span class="sub">Encore ${left} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
+  const bd=lvlBadge(lv);
+  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b><span class="lvlbadge">${bd[1]} ${esc(bd[2])}</span> · ${pr}/${span}<br><span class="sub">Encore ${left} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
     <div class="bar" role="progressbar" aria-valuenow="${pr}" aria-valuemin="0" aria-valuemax="100" aria-label="Progression vers le niveau ${nx}"><i style="width:${pct}%"></i></div>
     ${take.map(n=>`<div class="lvlwin">🎉 <b>Niveau ${n} : tu as gagné</b> ${esc(lvlReward(n))} <button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button></div>`).join('')}`; }
 document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-lvltake]'); if(!b) return; const n=+b.dataset.lvltake; (S.lvlGot=S.lvlGot||{})[n]=todayKey(); save(); pop('💛'); renderHeader(); if(typeof renderStats==='function'&&$('#tab-stats').innerHTML) renderStats(); });
@@ -1050,14 +1066,13 @@ function renderStats(){
     <div class="card"><h2>📊 Cette semaine</h2>
       <p class="sub">${total} étape${total>1?'s':''} faite${total>1?'s':''} · actif ${act} jour${act>1?'s':''} sur 7. Chaque barre compte, même les petites.</p>
       <div class="wk">${days.map(x=>`<div><i style="height:${x.n/max*90}px"></i>${x.n}<br>${x.l}</div>`).join('')}</div></div>
-    <div class="card"><h2>⭐ Niveau ${lvl} <span class="chip">${S.points} pts</span></h2>
+    <div class="card"><h2>⭐ Niveau ${lvl} · ${lvlBadge(lvl)[1]} ${esc(lvlBadge(lvl)[2])}</h2>
+      <p style="margin:4px 0"><b>${S.points} points cumulés depuis le début</b> <span class="sub">(${ptsRecalc().n} cases validées)</span></p>
+      ${S.ptsBefore?`<p class="sub">🔄 Réadapté le ${new Date(S.ptsBefore.on+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})} : avant <b>${S.ptsBefore.p} pts, niveau ${S.ptsBefore.l}</b> → maintenant compté selon la durée de chaque tâche.</p>`:''}
       <div class="bar lvlbar"><i style="width:${LP.pct}%"></i></div>
       <p class="sub">${LP.pr}/${LP.span} · encore <b>${LP.left} points</b> pour le niveau ${lvl+1}. Chaque niveau demande un peu plus de points que le précédent (+50). Points par case selon la durée : 2 min = 5 pts, 5 min = 10, 10 min = 15, 15 min = 20, 30 min = 30, 45 min = 40, plus = 50 ; c'est écrit sur chaque case).</p>
-      ${(()=>{ const R=ptsRecalc(), L2=lvlFull(R.p); return `<details class="sub" style="margin-top:8px"><summary>🔄 Réadapter mes points et mon niveau</summary>
-        <p>Tu as validé <b>${R.n} case${R.n>1?'s':''}</b> en tout. Aujourd'hui : <b>${S.points} pts, niveau ${lvl}</b>.<br>
-        Avec les nouvelles règles (points selon la durée, chaque niveau demande +50) : <b>${R.p} pts, niveau ${L2}</b>.</p>
-        ${R.p===S.points&&L2===lvl&&S.lvlMig===1?'<p>✅ Déjà à jour.</p>':`<button class="ghost" data-lvlrecalc="1">🔄 Passer à ${R.p} pts, niveau ${L2}</button>`}
-        <p>Les récompenses déjà prises restent prises.</p></details>`; })()}
+      <h2 style="margin-top:14px">🏅 Mes badges</h2>
+      <div class="badges">${LVL_BADGES.map(([n,e,t])=>{ const ok=lvl>=n, cur=lvlBadge(lvl)[0]===n; return `<div class="badge ${ok?'':'locked'} ${cur?'cur':''}"><b>${e}</b>${esc(t)}<br><span class="sub">${ok?'Niveau '+n:'🔒 niveau '+n}</span></div>`; }).join('')}</div>
       <h2 style="margin-top:14px">🎁 Mes récompenses de niveau</h2>
       <p class="sub">Chaque niveau te fait gagner une récompense. Écris celle que tu veux (sinon je t'en propose une). Tous les 5 niveaux, une plus grosse.</p>
       ${(()=>{ const rows=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvl+5;n++){ const got=(S.lvlGot||{})[n], won=n<=lvl;
