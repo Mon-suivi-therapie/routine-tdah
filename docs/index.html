@@ -108,7 +108,10 @@ main>.row{margin-bottom:22px}
 .badge.locked{background:var(--soft);border-color:var(--line);color:var(--mute)}
 .badge.locked b{filter:grayscale(1);opacity:.35}
 .badge.cur{box-shadow:0 0 0 3px #f08a4b}
-.lvlbadge{margin-left:4px}
+.lvlbadge{margin-left:4px;border:0;background:#fff4d6;border-radius:99px;padding:1px 8px;font:inherit;cursor:pointer;min-height:0}
+.bdgcard{display:flex;gap:14px;align-items:center;padding:14px;border-radius:18px;background:#fff4d6;border:1px solid #f6c445;margin-top:10px}
+.bdgcard .bdge{font-size:3.2em;line-height:1;flex:none}
+.bdgcard h3{margin:0 0 2px}
 .step{display:flex;align-items:center;gap:12px;padding:13px 6px;border-top:1px solid var(--line)}
 .step:first-of-type{border-top:0}
 .step label{flex:1;display:flex;gap:14px;align-items:center;cursor:pointer}
@@ -591,21 +594,49 @@ const lvlProg=()=>{ const lv=lvlOf(), a=lvlThr(lv), b=lvlThr(lv+1), p=S.points||
 function lvlReward(n){ const c=(S.lvlRw||{})[n]; if(c&&c.trim()) return c.trim();
   if(n%5===0) return LVL_BIG[(n/5-1)%LVL_BIG.length]; const L=REWARD_IDEAS.filter(x=>!/achat/.test(x)); return L[(n-2+L.length*9)%L.length]; }
 // badges : un nouveau tous les quelques niveaux
-const LVL_BADGES=[[1,'🌱','Graine'],[2,'🌿','Pousse'],[3,'🌼','Fleur'],[5,'🐝','Abeille active'],[7,'🦋','Papillon'],[10,'🌟','Étoile'],[15,'🏅','Médaille'],[20,'🏆','Championne'],[30,'👑','Reine de la routine'],[50,'💎','Diamant']];
+const LVL_BADGES=[[1,'🌱','Graine','Le début de tout : tu as commencé, c\'est le plus dur.'],[2,'🌿','Pousse','Tes premières habitudes prennent racine.'],[3,'🌼','Fleur','Ça fleurit : tu tiens le rythme.'],[5,'🐝','Abeille active','Tu avances chaque jour, petit à petit.'],[7,'🦋','Papillon','Tu t\'es transformée : tes routines deviennent naturelles.'],[10,'🌟','Étoile','Dix niveaux : tu brilles par ta régularité.'],[15,'🏅','Médaille','Une vraie médaille pour tous tes efforts.'],[20,'🏆','Championne','Vingt niveaux : tu es une championne de la routine.'],[30,'👑','Reine de la routine','Ta maison, tes journées : c\'est toi qui règnes.'],[50,'💎','Diamant','Solide et précieuse, comme ce que tu as construit.']];
+// date d'obtention de chaque badge (ceux déjà là avant cette page : « avant le 20 décembre »)
+function badgeDates(){ const g=S.badgeGot||(S.badgeGot={}), first=!S.badgeInit, lv=lvlOf(); let ch=0;
+  LVL_BADGES.forEach(([n])=>{ if(lv>=n&&!g[n]){ g[n]=first?'avant':todayKey(); ch=1; } });
+  if(first){ S.badgeInit=todayKey(); ch=1; } return ch; }
+// médailles des jours d'affilée (série de jours où j'ai coché au moins une case ; un jour d'absence ne casse pas la série)
+const STREAK_MEDALS=[[3,'🥉','3 jours'],[7,'🥈','1 semaine'],[14,'🥇','2 semaines'],[21,'🎖️','3 semaines'],[30,'🏵️','1 mois'],[60,'🔥','2 mois'],[100,'💯','100 jours'],[180,'🌈','6 mois'],[365,'🎂','1 an']];
+function bestStreak(){ const days=Object.keys(S.log||{}).filter(k=>Object.keys(S.log[k]||{}).length).sort(); if(!days.length) return 0;
+  let best=0, c=0; for(let k=days[0], t=todayKey(); k<=t; k=addDays(k,1)){ if(Object.keys(S.log[k]||{}).length){ c++; if(c>best) best=c; } else if(!awayDay(k)&&k!==t) c=0; } return best; }
+function medalDates(){ const g=S.medalGot||(S.medalGot={}), first=!S.medalInit, b=Math.max(bestStreak(),streak()); let nw=0;
+  STREAK_MEDALS.forEach(([n])=>{ if(b>=n&&!g[n]){ g[n]=first?'avant':todayKey(); if(!first) nw=1; } });
+  if(first) S.medalInit=todayKey(); if(b>(S.bestStreak||0)) S.bestStreak=b; return {ch:first||nw||0,nw}; }
+function medalsHtml(big){ const st=streak(), best=Math.max(S.bestStreak||0,st), g=S.medalGot||{}, nx=STREAK_MEDALS.find(([n])=>st<n);
+  const when=n=>g[n]==='avant'?'déjà obtenue':g[n]?'le '+new Date(g[n]+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'}):'';
+  return `<h2 style="margin-top:14px">🔥 Mes médailles de jours d'affilée</h2>
+    <p class="sub">Série actuelle : <b>${st} jour${st>1?'s':''}</b> · ton record : <b>${best} jour${best>1?'s':''}</b>${nx?` · prochaine médaille ${nx[1]} dans <b>${nx[0]-st} jour${nx[0]-st>1?'s':''}</b>`:''}. Un jour d'absence ne casse pas ta série.</p>
+    <div class="badges">${STREAK_MEDALS.map(([n,e,t])=>{ const ok=!!g[n]; return `<div class="badge ${ok?'':'locked'}"><b>${e}</b>${esc(t)}<br><span class="sub">${ok?(big?when(n):'✓ obtenue'):'🔒 '+n+' jours'}</span></div>`; }).join('')}</div>`; }
+let badgePage=false;
+let badgeNav=false;
+function openBadges(){ badgePage=true; const b=document.querySelector('nav button[data-tab="stats"]'); badgeNav=true; if(b) b.click(); else renderStats(); badgeNav=false; window.scrollTo(0,0); }
+document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-badges]'); if(!b) return; e.preventDefault(); if(b.dataset.badges==='0'){ badgePage=false; renderStats(); window.scrollTo(0,0); } else openBadges(); });
+function badgePageHtml(){ const lv=lvlOf(), g=S.badgeGot||{}, got=LVL_BADGES.filter(([n])=>lv>=n), next=LVL_BADGES.find(([n])=>lv<n);
+  const when=n=>g[n]==='avant'?`Obtenu avant le ${new Date(S.badgeInit+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}`:g[n]?`Obtenu le ${new Date(g[n]+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}`:'';
+  return `<div class="card"><button class="ghost" data-badges="0">← Retour au bilan</button>
+    <h2 style="margin-top:10px">🏅 Mes badges obtenus <span class="chip">${got.length}/${LVL_BADGES.length}</span></h2>
+    <p class="sub">Niveau ${lv} · ${S.points} points cumulés depuis le début. Chaque badge garde le souvenir du jour où tu l'as gagné.</p>
+    ${got.slice().reverse().map(([n,e,t,d])=>`<div class="bdgcard"><span class="bdge">${e}</span><div><h3>${esc(t)}</h3><b class="sub">Niveau ${n}</b><p style="margin:4px 0">${esc(d)}</p><span class="sub">📅 ${when(n)}</span></div></div>`).join('')}
+    ${next?`<div class="bdgcard" style="background:var(--soft);border-color:var(--line)"><span class="bdge" style="filter:grayscale(1);opacity:.4">${next[1]}</span><div><h3>🔒 Prochain : ${esc(next[2])}</h3><span class="sub">Au niveau ${next[0]} · encore ${lvlThr(next[0])-S.points} points</span></div></div>`:'<p class="msg">💎 Tu as tous les badges. Incroyable !</p>'}
+    ${medalsHtml(true)}</div>`; }
 const lvlBadge=n=>[...LVL_BADGES].reverse().find(b=>n>=b[0]);
 // une fois : tout ce que j'ai validé depuis le début est recompté avec les nouvelles règles, et mon niveau suit
 function ptsFix(){ if(S.ptsFix1) return 0; const R=ptsRecalc(), L2=lvlFull(R.p);
   S.ptsBefore={p:S.points||0,l:lvlOf(),on:todayKey()};
   Object.values(S.log||{}).forEach(d=>Object.keys(d||{}).forEach(id=>{ if(d[id]===true) d[id]=ptsOf(minOfId(id)); }));
   S.points=R.p; S.lvlMig=1; if(S.lvlStart&&S.lvlStart>Math.max(2,L2)) S.lvlStart=Math.max(2,L2); S.ptsFix1=todayKey(); return 1; }
-function lvlInit(){ let ch=ptsFix(); if(!S.lvlMig){ S.lvlMig=Math.floor((S.points||0)/100)+1; ch=1; } if(S.lvlStart) return ch; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
+function lvlInit(){ let ch=ptsFix(); if(!S.lvlMig){ S.lvlMig=Math.floor((S.points||0)/100)+1; ch=1; } ch|=badgeDates(); const md=medalDates(); ch|=md.ch; if(md.nw) setTimeout(()=>pop('🥇'),700); if(!S.lvlMig){ S.lvlMig=Math.floor((S.points||0)/100)+1; ch=1; } if(S.lvlStart) return ch; S.lvlStart=Math.max(2,lvlOf()); S.lvlGot=S.lvlGot||{}; return 1; } // les récompenses commencent au niveau actuel
 const lvlWon=()=>{ const L=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvlOf();n++) L.push(n); return L; };
 const lvlToTake=()=>lvlWon().filter(n=>!(S.lvlGot||{})[n]);
 function lvlBoxHtml(){ const {lv,pr,span,left,pct}=lvlProg(), nx=lv+1, take=lvlToTake();
   const bd=lvlBadge(lv);
-  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b><span class="lvlbadge">${bd[1]} ${esc(bd[2])}</span> · ${pr}/${span}<br><span class="sub">Encore ${left} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
+  return `<div class="lvlhead"><b>⭐ Niveau ${lv}</b><button type="button" class="lvlbadge" data-badges="1" title="Voir mes badges">${bd[1]} ${esc(bd[2])}</button> · ${pr}/${span}<br><span class="sub">Encore ${left} pts pour gagner 🎁 ${esc(lvlReward(nx))}</span></div>
     <div class="bar" role="progressbar" aria-valuenow="${pr}" aria-valuemin="0" aria-valuemax="100" aria-label="Progression vers le niveau ${nx}"><i style="width:${pct}%"></i></div>
-    ${take.map(n=>`<div class="lvlwin">🎉 <b>Niveau ${n} : tu as gagné</b> ${esc(lvlReward(n))} <button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button></div>`).join('')}`; }
+    ${take.slice(0,1).map(n=>`<div class="lvlwin">🎉 <b>Niveau ${n} : tu as gagné</b> ${esc(lvlReward(n))} <button class="ghost" data-lvltake="${n}">✅ Je l'ai pris</button>${take.length>1?`<span class="sub">+ ${take.length-1} autre${take.length>2?'s':''} récompense${take.length>2?'s':''} à prendre (dans le Bilan)</span>`:''}</div>`).join('')}`; }
 document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-lvltake]'); if(!b) return; const n=+b.dataset.lvltake; (S.lvlGot=S.lvlGot||{})[n]=todayKey(); save(); pop('💛'); renderHeader(); if(typeof renderStats==='function'&&$('#tab-stats').innerHTML) renderStats(); });
 /* ---------- Header ---------- */
 function renderHeader(){
@@ -613,7 +644,8 @@ function renderHeader(){
   $('#hello').textContent=(h<12?'Bonjour':h<18?'Bon après-midi':'Bonsoir')+' 👋';
   $('#date').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
   const st=streak();
-  $('#streak').textContent=st>0?`🔥 ${st} jour${st>1?'s':''} d'activité d'affilée`:'Chaque jour est un nouveau départ.';
+  const nxm=STREAK_MEDALS.find(([n])=>st<n), lastm=[...STREAK_MEDALS].reverse().find(([n])=>st>=n);
+  $('#streak').textContent=st>0?`🔥 ${st} jour${st>1?'s':''} d'affilée${lastm?' '+lastm[1]:''}${nxm?` · médaille ${nxm[1]} dans ${nxm[0]-st} jour${nxm[0]-st>1?'s':''}`:''}`:'Chaque jour est un nouveau départ.';
   if(lvlInit()) save(); $('#lvlBox').innerHTML=lvlBoxHtml();
   $('#energyBtn').textContent=S.energy==='low'?'🪫 Énergie basse : essentiel seulement':'🔋 Énergie normale';
   $('#energyBtn').classList.toggle('low',S.energy==='low');
@@ -1062,6 +1094,7 @@ function renderStats(){
     days.push({k,l:x.toLocaleDateString('fr-FR',{weekday:'short'}).slice(0,3),n:Object.keys(S.log[k]||{}).length}); }
   const max=Math.max(1,...days.map(x=>x.n)), total=days.reduce((a,x)=>a+x.n,0), act=days.filter(x=>x.n).length;
   const LP=lvlProg(), lvl=LP.lv;
+  if(badgePage){ if(badgeDates()) save(); $('#tab-stats').innerHTML=badgePageHtml(); return; }
   $('#tab-stats').innerHTML=`
     <div class="card"><h2>📊 Cette semaine</h2>
       <p class="sub">${total} étape${total>1?'s':''} faite${total>1?'s':''} · actif ${act} jour${act>1?'s':''} sur 7. Chaque barre compte, même les petites.</p>
@@ -1071,8 +1104,9 @@ function renderStats(){
       ${S.ptsBefore?`<p class="sub">🔄 Réadapté le ${new Date(S.ptsBefore.on+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})} : avant <b>${S.ptsBefore.p} pts, niveau ${S.ptsBefore.l}</b> → maintenant compté selon la durée de chaque tâche.</p>`:''}
       <div class="bar lvlbar"><i style="width:${LP.pct}%"></i></div>
       <p class="sub">${LP.pr}/${LP.span} · encore <b>${LP.left} points</b> pour le niveau ${lvl+1}. Chaque niveau demande un peu plus de points que le précédent (+50). Points par case selon la durée : 2 min = 5 pts, 5 min = 10, 10 min = 15, 15 min = 20, 30 min = 30, 45 min = 40, plus = 50 ; c'est écrit sur chaque case).</p>
-      <h2 style="margin-top:14px">🏅 Mes badges</h2>
+      <h2 style="margin-top:14px">🏅 Mes badges <button class="ghost" data-badges="1" style="font-size:.6em;vertical-align:middle">Voir la page de mes badges →</button></h2>
       <div class="badges">${LVL_BADGES.map(([n,e,t])=>{ const ok=lvl>=n, cur=lvlBadge(lvl)[0]===n; return `<div class="badge ${ok?'':'locked'} ${cur?'cur':''}"><b>${e}</b>${esc(t)}<br><span class="sub">${ok?'Niveau '+n:'🔒 niveau '+n}</span></div>`; }).join('')}</div>
+      ${medalsHtml(false)}
       <h2 style="margin-top:14px">🎁 Mes récompenses de niveau</h2>
       <p class="sub">Chaque niveau te fait gagner une récompense. Écris celle que tu veux (sinon je t'en propose une). Tous les 5 niveaux, une plus grosse.</p>
       ${(()=>{ const rows=[]; for(let n=Math.max(2,S.lvlStart||2);n<=lvl+5;n++){ const got=(S.lvlGot||{})[n], won=n<=lvl;
@@ -3174,6 +3208,7 @@ document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closes
 let doneT=0; new MutationObserver(()=>{ if(doneT) return; doneT=requestAnimationFrame(()=>{ doneT=0; doneToggles(); }); }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
 function renderAll(skipFocus){ renderHeader(); renderToday(); if(!skipFocus) renderFocus(); }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  if(!badgeNav) badgePage=false; // le Bilan s'ouvre sur sa page normale
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
   ['today','focus','dump','stats','home','shop','money','edit'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
   if(b.dataset.tab==='stats') renderStats();
