@@ -2006,7 +2006,7 @@ function planGroups(k){ const B=habOf(k), g={}, own={};
       S.stock.forEach(st=>{ if(!(st.n>0)||bf.has(st.id)||autoGrp(st)!==n||NOT_MEAL_RE.test(st.text)) return; if(n!=='feculent'&&other.has(st.id)) return; g[n].push(st.id); }); }); }
   return {g,own}; }
 function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mondayOf(new Date(t+'T12:00:00')),-7);
-  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,habPlan.ban||0,habPlan.fix||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
+  const key=t+'|'+S.stock.map(x=>x.id+':'+x.n+':'+x.u).join(',')+'|'+JSON.stringify([S.breakfast,S.lunch,S.dinner,S.mealAway||0,S.away||0,S.soupPast||0,habPlan.ban||0,habPlan.fix||0,S.awayTime||0,Object.entries(S.meals).filter(([w])=>w>=w0),Object.entries(S.menuLog||{}).filter(([d])=>d<t)]);
   if(habPlan.key===key) return habPlan.v;
   const rem={}, last={}, soup={}, prevSet={}, days={}, St=id=>S.stock.find(x=>x.id===id); S.stock.forEach(x=>rem[x.id]=x.n);
   const hz=Math.max(28,...H.map(k=>bfDays(k)));
@@ -2016,14 +2016,13 @@ function habPlan(){ const t=todayKey(), H=['matin','midi','soir'], w0=addDays(mo
   // soupe : 3 vrais soirs d'affilée (comptés sur ce que j'ai mangé, pas sur le calendrier), puis une autre
   const ate=(k,id)=>{ const c=soup[k]; soup[k]=c&&c.id===id?{id,run:c.run+1}:{id,run:1}; };
   // les 7 derniers jours : repas validés ✓ ou notés, sinon le menu qui était prévu (S.menuLog), même pas validé
-  for(let d=7;d>=1;d--){ const iso=addDays(t,-d), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7; if(mealAwayDay(iso)) continue;
-    H.forEach(k=>{ const sl=W[di+'-'+k], lg=((S.menuLog||{})[iso]||{})[k], ids=(sl?sl.uses||[]:lg?Object.values(lg).flatMap(o=>o&&o.ids||[]):[]).filter(id=>St(id)), told=k==='soir'&&(S.soupPast||{})[iso]; // soupe que j'ai dite moi-même pour ce soir-là
+  for(let d=7;d>=1;d--){ const iso=addDays(t,-d), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7;
+    H.forEach(k=>{ if(mealAwaySlot(iso,k)) return; const sl=W[di+'-'+k], lg=((S.menuLog||{})[iso]||{})[k], ids=(sl?sl.uses||[]:lg?Object.values(lg).flatMap(o=>o&&o.ids||[]):[]).filter(id=>St(id)), told=k==='soir'&&(S.soupPast||{})[iso]; // soupe que j'ai dite moi-même pour ce soir-là
       if(told&&St(told)){ ids.filter(id=>isSoup(St(id))).forEach(id=>ids.splice(ids.indexOf(id),1)); ids.push(told); }
       ids.forEach(id=>seen(id,-d)); const sp=ids.find(id=>isSoup(St(id))); if(sp) ate(k,sp);
       const cr=ids.filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } }); }
   for(let i=0;i<hz;i++){ const iso=addDays(t,i), dt=new Date(iso+'T12:00:00'), W=S.meals[mondayOf(dt)]||{}, di=(dt.getDay()+6)%7, d0=Math.floor(dt/864e5); days[iso]={};
-    if(mealAwayDay(iso)) continue;
-    H.forEach(k=>{ const sl=W[di+'-'+k];
+    H.forEach(k=>{ if(mealAwaySlot(iso,k)) return; const sl=W[di+'-'+k];
       if(sl){ (sl.uses||[]).forEach(id=>{ const st=St(id); if(!st) return; if(!sl.eaten) rem[id]-=takeOf(st,sl,id); seen(id,i); });
         const sp=(sl.uses||[]).find(id=>St(id)&&isSoup(St(id))); if(sp) ate(k,sp);
         const cr=(sl.uses||[]).filter(id=>isCru(St(id))); if(cr.length){ prevSet[k+'legume2']=prevSet[k+'legume']||[]; prevSet[k+'legume']=cr; } return; }
@@ -2118,13 +2117,18 @@ function fixMealQ(st,force){ let ch=0; const fix=sl=>{ if(!sl||sl.eaten||!(sl.us
 function bfDays(k='matin'){ const B=habOf(k), t=todayKey(); if(B.until&&B.until>=t) return Math.round((new Date(B.until+'T12:00:00')-new Date(t+'T12:00:00'))/864e5)+1; return 7; }
 /* Jours où je ne mange pas à la maison : S.mealAway = ['AAAA-MM-JJ', …] (+ la période « Pas à la maison » si elle est prévue) */
 const mealAwayDay=iso=>(S.mealAway||[]).includes(iso)||!!(S.away&&S.away.from<=iso&&iso<=S.away.until);
-function bfAwayN(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++) if(mealAwayDay(addDays(todayKey(),i))) n++; return n; }
-function bfMornings(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++){ const iso=addDays(todayKey(),i), dt=new Date(iso+'T12:00:00'); if(mealAwayDay(iso)) continue; if(!(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-'+k]) n++; } return n; }
+/* Heure de départ le premier jour d'absence : S.awayTime = {'AAAA-MM-JJ':'HH:MM'} ; avant de partir, je mange encore à la maison */
+const AWAY_HOME={matin:'09:00',midi:'13:00'}; // je pars à 9 h ou après : petit-déj à la maison ; à 13 h ou après : midi aussi
+const awayTimeOf=iso=>mealAwayDay(iso)&&!mealAwayDay(addDays(iso,-1))?(S.awayTime||{})[iso]||'':'';
+const mealAwaySlot=(iso,k)=>{ if(!mealAwayDay(iso)) return false; const h=awayTimeOf(iso); return !(h&&AWAY_HOME[k]&&h>=AWAY_HOME[k]); };
+const awayHomeMeals=iso=>MEAL_SLOTS.filter(([k])=>!mealAwaySlot(iso,k));
+function bfAwayN(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++) if(mealAwaySlot(addDays(todayKey(),i),k)) n++; return n; }
+function bfMornings(k='matin'){ let n=0; for(let i=0;i<bfDays(k);i++){ const iso=addDays(todayKey(),i), dt=new Date(iso+'T12:00:00'); if(mealAwaySlot(iso,k)) continue; if(!(S.meals[mondayOf(dt)]||{})[((dt.getDay()+6)%7)+'-'+k]) n++; } return n; }
 function plannedOf(id){ return plannedInfo(id).n; }
 function plannedInfo(id){ const st=S.stock.find(x=>x.id===id); if(!st) return {n:0,c:0,per:[]}; let n=0, c=0; const per=[];
   const addP=(q,k)=>{ if(!(k>0)) return; n+=q*k; c+=k; per.push(q); };
   const today=todayKey();
-  Object.entries(S.meals).forEach(([wk,w])=>Object.entries(w).forEach(([key,sl])=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)&&addDays(wk,+key.split('-')[0])>=today&&!mealAwayDay(addDays(wk,+key.split('-')[0]))) addP(takeOf(st,sl,id),1); }));
+  Object.entries(S.meals).forEach(([wk,w])=>Object.entries(w).forEach(([key,sl])=>{ if(!sl.eaten&&(sl.uses||[]).includes(id)&&addDays(wk,+key.split('-')[0])>=today&&!mealAwaySlot(addDays(wk,+key.split('-')[0]),key.split('-')[1])) addP(takeOf(st,sl,id),1); }));
   // repas habituels : ce que le planning prévoit vraiment, jour par jour
   const D=habPlan(); ['matin','midi','soir'].forEach(k=>{ const B=habOf(k); if(!B||!B.on) return; const PG=planGroups(k).g, inG=Object.values(PG).flat().includes(id), fixed=!inG&&(B.uses||[]).includes(id)&&!isSauce(st);
     if(!inG&&!fixed) return;
@@ -2558,15 +2562,18 @@ function mealsHtml(){
   bfLink(); const stockH=stockHtml(); if(logMenu()) save(); // après les réparations : c'est bien le menu affiché qui est gardé en mémoire
   const wk=S.shop.week||(S.shop.week=mondayOf(new Date())), W=S.meals[wk]||{}, today=todayKey();
   const pastN=[...Array(7)].filter((_,i)=>addDays(wk,i)<today).length;
-  const toCheck=Object.entries(W).filter(([key,sl])=>sl&&!sl.eaten&&(sl.uses||[]).length&&addDays(wk,+key.split('-')[0])<today&&!mealAwayDay(addDays(wk,+key.split('-')[0]))).length;
+  const toCheck=Object.entries(W).filter(([key,sl])=>sl&&!sl.eaten&&(sl.uses||[]).length&&addDays(wk,+key.split('-')[0])<today&&!mealAwaySlot(addDays(wk,+key.split('-')[0]),key.split('-')[1])).length;
   const days=[...Array(7)].map((_,i)=>{ const iso=addDays(wk,i), d=new Date(iso+'T12:00:00');
     if(iso<today&&!showPast) return '';
     const dTitle=`${d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'short'})}${iso===today?' <span class="chip nowchip">aujourd\'hui</span>':''}`;
-    if(mealAwayDay(iso)) return `<div class="card mealday awaycard ${iso<today?'pastday':''}"><h2>${dTitle} <span class="chip">✈️ absente</span></h2>
-      <p class="sub" style="margin:4px 0">Pas de repas à la maison ce jour-là : rien n'est prévu ni gardé dans le stock.</p>
+    const aw=mealAwayDay(iso), first=aw&&!mealAwayDay(addDays(iso,-1)), hm=aw?awayHomeMeals(iso):MEAL_SLOTS, at=awayTimeOf(iso);
+    const timeH=first&&iso>=today?`<div class="row awaytime" style="justify-content:flex-start;align-items:center;margin:6px 0"><label class="sub" style="margin:0">🕐 Je pars à partir de</label><input type="time" data-awaytime="${iso}" value="${at}" style="width:auto">${at?`<button class="ghost" data-awaytimeclr="${iso}" style="font-size:.8rem;padding:2px 8px">Toute la journée</button>`:''}</div><p class="sub" style="margin:0 0 4px">Si tu pars à 9 h ou après, le petit-déj reste prévu à la maison ; à 13 h ou après, le midi aussi.</p>`:'';
+    if(aw&&!hm.length) return `<div class="card mealday awaycard ${iso<today?'pastday':''}"><h2>${dTitle} <span class="chip">✈️ absente</span></h2>
+      <p class="sub" style="margin:4px 0">Pas de repas à la maison ce jour-là : rien n'est prévu ni gardé dans le stock.</p>${timeH}
       ${(S.mealAway||[]).includes(iso)?`<button class="ghost" data-away="${iso}">🏠 Finalement je suis là</button>`:'<p class="sub">(période « Pas à la maison » dans 🏠 Maison › 🏖️ Vacances)</p>'}</div>`;
-    return `<div class="card mealday ${iso<today?'pastday':''} ${iso===today?'today':''}"><h2>${dTitle}${iso>=today?` <button class="ghost" data-away="${iso}" title="Je ne mange pas à la maison ce jour-là" style="font-size:.8rem;padding:2px 8px;text-transform:none">✈️ Absente</button>`:''}</h2>
-      ${MEAL_SLOTS.map(([k,l])=>{ const key=i+'-'+k, habit=!W[key]&&habOf(k).on, sl=W[key]||(habit?bfSlot(k,iso):{}), open=mealOpen===wk+'|'+key, has=sl.text||(sl.uses||[]).length;
+    return `<div class="card mealday ${aw?'awaycard':''} ${iso<today?'pastday':''} ${iso===today?'today':''}"><h2>${dTitle}${aw?` <span class="chip" style="text-transform:none">✈️ absente à partir de ${at.replace(':','h')}</span>`:iso>=today?` <button class="ghost" data-away="${iso}" title="Je ne mange pas à la maison ce jour-là" style="font-size:.8rem;padding:2px 8px;text-transform:none">✈️ Absente</button>`:''}</h2>${timeH}
+      ${aw&&(S.mealAway||[]).includes(iso)?`<button class="ghost" data-away="${iso}" style="margin:0 0 6px">🏠 Finalement je suis là</button>`:''}
+      ${MEAL_SLOTS.map(([k,l])=>{ if(aw&&mealAwaySlot(iso,k)) return `<div class="meal"><span class="mlabel">${l}</span><span class="mtext"><span class="sub">✈️ absente : rien de prévu</span></span></div>`; const key=i+'-'+k, habit=!W[key]&&habOf(k).on, sl=W[key]||(habit?bfSlot(k,iso):{}), open=mealOpen===wk+'|'+key, has=sl.text||(sl.uses||[]).length;
         const used=(sl.uses||[]).map(id=>S.stock.find(s=>s.id===id)).filter(Boolean), same=used.map(s=>shortName(s.text)).join(' + ')===sl.text;
         const chips=used.map(s=>`<span class="chip">${s.n<=0&&!sl.eaten?'🛒':'🥫'} ${esc(qtyLabel(s,takeOf(s,sl,s.id)))} ${esc(shortName(s.text))}${s.n<=0&&!sl.eaten?' · à acheter':''}</span>`).join(' ');
         return `<div class="meal ${sl.eaten?'eaten':''}"><span class="mlabel">${l}</span>
@@ -2761,6 +2768,7 @@ function stockHtml(){
 }
 // Mon stock replié ou ouvert : je m'en souviens
 document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.stdet&&!!S.stockOpen!==d.open){ S.stockOpen=d.open; save(); } },true);
+document.addEventListener('change',e=>{ const t=e.target; if(!(t.dataset&&t.dataset.awaytime)) return; const A=S.awayTime=S.awayTime||{}; if(t.value) A[t.dataset.awaytime]=t.value; else delete A[t.dataset.awaytime]; Object.keys(A).forEach(d=>{ if(d<addDays(todayKey(),-60)) delete A[d]; }); save(); renderShop(); });
 document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&'awaydet' in d.dataset&&!!S.awayCalOpen!==d.open){ S.awayCalOpen=d.open; save(); } },true);
 /* Fêtes : Noël, anniversaires… */
 function nextDate(mm,dd){ const t=new Date(), y=t.getFullYear(), d=`${y}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`; return d>=todayKey()?d:`${y+1}-${d.slice(5)}`; }
@@ -2854,6 +2862,7 @@ Pense à mettre le prix avec ✏️.`:'Tout est déjà dans ta liste. 🙂'); re
   if(d.showpast){ showPast=!showPast; renderShop(); return; }
   if(d.away){ const L=S.mealAway=(S.mealAway||[]).filter(x=>x>=addDays(todayKey(),-60)), i=L.indexOf(d.away); if(i>=0) L.splice(i,1); else if(!(S.away&&S.away.from<=d.away&&d.away<=S.away.until)) L.push(d.away); L.sort(); save(); renderShop(); return; }
   if(d.awaym){ awayM=d.awaym; renderShop(); return; }
+  if(d.awaytimeclr){ if(S.awayTime) delete S.awayTime[d.awaytimeclr]; save(); renderShop(); return; }
   if(d.awayclr){ S.mealAway=(S.mealAway||[]).filter(x=>!x.startsWith(d.awayclr)); save(); renderShop(); return; }
   if(d.bfedit){ bfOpen=d.bfedit; renderShop(); return; }
   if(d.bfclose){ bfOpen=null; renderShop(); return; }
