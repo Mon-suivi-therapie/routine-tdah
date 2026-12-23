@@ -1249,7 +1249,10 @@ const HOME_MINS=[2,3,5,8,10,15,20,30,45,60];
 const nextMin=m=>HOME_MINS.find(x=>x>(+m||0))||HOME_MINS[0];
 const minBtn=(attr,id,m)=>`<button class="chip" data-${attr}="${id}" title="Changer la durée" aria-label="Changer la durée" style="border:0;min-height:32px;cursor:pointer">${m} min ✎</button>`;
 function cleanHtml(){
-  if(isAway()) return awayPauseHtml();
+  if(homePaused()) return awayPauseHtml();
+  if(isAway()) return `<div class="card awaycard"><h2>🚪 Départ à ${esc(leaveTime().replace(':','h'))}</h2><p class="sub">Ton ménage reste là jusqu'à ton départ : fais ce que tu peux avant de partir. Ensuite, il se met en pause jusqu'à ton retour.</p></div>`+cleanBody();
+  return cleanBody(); }
+function cleanBody(){
   const H=S.home, k=todayKey(); pickToday();
   const items=H.pick.ids.map(findTask).filter(Boolean), undone=items.filter(x=>H.last[x.t.id]!==k);
   const mins=undone.reduce((a,x)=>a+(+x.t.min||0),0), more=dueTasks().filter(d=>!H.pick.ids.includes(d.t.id)).length;
@@ -2768,7 +2771,7 @@ function stockHtml(){
 }
 // Mon stock replié ou ouvert : je m'en souviens
 document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.stdet&&!!S.stockOpen!==d.open){ S.stockOpen=d.open; save(); } },true);
-document.addEventListener('change',e=>{ const t=e.target; if(!(t.dataset&&t.dataset.awaytime)) return; const A=S.awayTime=S.awayTime||{}; if(t.value) A[t.dataset.awaytime]=t.value; else delete A[t.dataset.awaytime]; Object.keys(A).forEach(d=>{ if(d<addDays(todayKey(),-60)) delete A[d]; }); save(); renderShop(); });
+document.addEventListener('change',e=>{ const t=e.target; if(!(t.dataset&&t.dataset.awaytime)) return; const A=S.awayTime=S.awayTime||{}; if(t.value) A[t.dataset.awaytime]=t.value; else delete A[t.dataset.awaytime]; Object.keys(A).forEach(d=>{ if(d<addDays(todayKey(),-60)) delete A[d]; }); save(); renderShop(); refreshAway(); });
 document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&'awaydet' in d.dataset&&!!S.awayCalOpen!==d.open){ S.awayCalOpen=d.open; save(); } },true);
 /* Fêtes : Noël, anniversaires… */
 function nextDate(mm,dd){ const t=new Date(), y=t.getFullYear(), d=`${y}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`; return d>=todayKey()?d:`${y+1}-${d.slice(5)}`; }
@@ -2987,6 +2990,10 @@ $('#tab-shop').addEventListener('submit',e=>{
    S.away = {type:'vac'|'out', from, until} ; S.awayHist = anciennes absences (pour ne pas casser la série) */
 const AWAY_TYPES={vac:'🏖️ En vacances',out:'🚪 Pas à la maison'};
 function isAway(){ const k=todayKey(); return !!(S.away&&S.away.from<=k&&k<=S.away.until); }
+// jour du départ avec une heure : le ménage reste à faire jusqu'à l'heure de départ
+const leaveTime=()=>S.away?(S.awayTime||{})[S.away.from]||'':'';
+const nowHM=()=>{ const n=new Date(); return String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0'); };
+function homePaused(){ if(!isAway()) return false; const h=leaveTime(); return !(h&&todayKey()===S.away.from&&nowHM()<h); }
 function awayDay(k){ return (S.awayHist||[]).some(r=>r.from<=k&&k<=r.until)||!!(S.away&&S.away.from<=k&&k<=S.away.until); }
 const dLabel=iso=>new Date(iso+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 if(S.away&&S.away.until<todayKey()){ (S.awayHist=S.awayHist||[]).push(S.away); S.backAsk={days:Math.max(1,Math.round((new Date(S.away.until)-new Date(S.away.from))/864e5)+1)}; S.away=null; } // absence terminée : on l'archive
@@ -3004,11 +3011,13 @@ function awayForm(){
   const k=todayKey();
   if(S.away&&S.away.until>=k){ const now=isAway();
     return `<p class="sub">${now?'En ce moment':'Prévu'} : <b>${AWAY_TYPES[S.away.type]}</b> du ${esc(dLabel(S.away.from))} au ${esc(dLabel(S.away.until))}.</p>
+      ${S.away.from>=k?`<div class="row" style="justify-content:flex-start;align-items:center"><label class="sub" style="margin:0">🕐 Je pars à partir de</label><input type="time" data-awaytime="${S.away.from}" value="${leaveTime()}" style="width:auto"></div><p class="sub" style="margin:0 0 6px">Ce jour-là, ton ménage reste à faire jusqu'à ton départ, et tes repas d'avant (petit-déj à partir de 9 h, midi à partir de 13 h) restent prévus.</p>`:''}
       <div class="row" style="justify-content:flex-start"><button class="primary" data-awayend="1">${now?'🏠 Je suis rentré·e':'Annuler'}</button></div>`; }
   return `<p class="sub">Tu pars ou tu dors ailleurs ? Les routines gardent seulement l'essentiel, le ménage se met en pause, et ta série ne se casse pas.</p>
     <form data-awayform="1" class="row" style="justify-content:flex-start;align-items:center">
       <select data-k="type" style="width:auto">${Object.entries(AWAY_TYPES).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
       <label class="sub" style="display:flex;gap:6px;align-items:center">du <input type="date" data-k="from" value="${k}" style="width:auto"></label>
+      <label class="sub" style="display:flex;gap:6px;align-items:center">à partir de <input type="time" data-k="time" style="width:auto"></label>
       <label class="sub" style="display:flex;gap:6px;align-items:center">au <input type="date" data-k="until" value="${addDays(k,6)}" style="width:auto"></label>
       <button class="primary">Activer</button></form>`;
 }
@@ -3195,7 +3204,7 @@ document.addEventListener('submit',e=>{
   if(d.awayform){ e.preventDefault(); const from=v('from')||todayKey(), until=v('until');
     if(!until||until<from) return alert('Choisis une date de retour après la date de départ.');
     if(until<todayKey()) return alert('La date de retour est déjà passée.');
-    S.away={type:v('type')||'vac',from,until}; save(); pop('🏖️'); refreshAway(); return; }
+    S.away={type:v('type')||'vac',from,until}; if(v('time')) (S.awayTime=S.awayTime||{})[from]=v('time'); save(); pop('🏖️'); refreshAway(); return; }
   if(d.tripadd){ e.preventDefault(); const text=v('text'); if(!text) return; let g=v('g');
     if(g==='__new'){ g=(prompt('Nom de la nouvelle catégorie (ex : 🎒 Pour la plage) :')||'').trim(); if(!g) return; }
     const keep=f.querySelector('[data-k=keep]').checked; tripLastG=g;
